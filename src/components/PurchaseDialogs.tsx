@@ -1,0 +1,391 @@
+import { useQuery } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
+import { Field, type TradeTarget, useRefreshPortfolio } from "@/components/HoldingDialogs";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { undoAppChange } from "@/fns/connections";
+import {
+  correctPurchase,
+  getCashFlows,
+  getHoldingCost,
+  removeHolding,
+  removePurchase,
+} from "@/fns/holdings";
+import { fmtDate, fmtGBP, fmtPrice, fmtUnits, priceUnit } from "@/lib/format";
+
+export type Purchase = {
+  purchaseId: number;
+  ticker: string;
+  name: string;
+  units: number;
+  price: number;
+  amountGBP: number;
+  date: string;
+  currency: string;
+};
+
+/** Says a change was saved, with a button to take it back. */
+export function useSavedToast() {
+  const refresh = useRefreshPortfolio();
+  return (message: string, changeId: number) => {
+    refresh();
+    toast.success(message, {
+      duration: 10_000,
+      action: {
+        label: "Undo",
+        onClick: async () => {
+          const result = await undoAppChange({ data: { changeId } }).catch(() => null);
+          if (!result) return void toast.error("That didn't work. Please try again.");
+          if (result.problem) return void toast.error(result.problem);
+          refresh();
+          toast.success("Undone");
+        },
+      },
+    });
+  };
+}
+
+/**
+ * Whether to move the cash balance by `change` too. We don't record whether a purchase was paid
+ * from it, so this guesses yes for anyone who tracks cash here, and shows what it will do.
+ */
+export function useCashFix(change: number) {
+  const { data } = useQuery({ queryKey: ["cash-flows"], queryFn: () => getCashFlows() });
+  const cash = data?.cashGBP ?? 0;
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const moveCash = choice ?? (Math.abs(cash) >= 0.005 || (data?.flows.length ?? 0) > 0);
+  const control =
+    Math.abs(change) >= 0.005 ? (
+      <label className="flex cursor-pointer items-start gap-2.5 text-left text-[13px] text-text-body">
+        <input
+          type="checkbox"
+          checked={moveCash}
+          onChange={(e) => setChoice(e.target.checked)}
+          className="mt-0.5 size-4 accent-[var(--primary)]"
+        />
+        <span>
+          {change > 0 ? "Put " : "Take "}
+          <span className="num font-medium">{fmtGBP(Math.abs(change))}</span>
+          {change > 0 ? " back into my cash balance" : " more from my cash balance"}
+          <span className="block text-text-muted">
+            {moveCash
+              ? `It goes from ${fmtGBP(cash)} to ${fmtGBP(cash + change)}.`
+              : `It stays at ${fmtGBP(cash)}.`}
+          </span>
+        </span>
+      </label>
+    ) : null;
+  return { moveCash, control };
+}
+
+// ─── Edit ────────────────────────────────────────────────────────────────────
+
+export function EditPurchaseDialog({
+  target,
+  onClose,
+}: {
+  target: Purchase | null;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong">
+        {target && (
+          <>
+            <DialogHeader>
+              <DialogTitle className="pr-6">Edit purchase</DialogTitle>
+              <DialogDescription>
+                {target.name}, {target.ticker}
+              </DialogDescription>
+            </DialogHeader>
+            <EditForm key={target.purchaseId} target={target} onClose={onClose} />
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const inputCls = "border-hairline bg-canvas text-text-strong";
+const today = () => new Date().toISOString().slice(0, 10);
+
+function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }) {
+  const saved = useSavedToast();
+  const shownPrice = String(Number(target.price.toFixed(4)));
+  const [units, setUnits] = useState(String(target.units));
+  const [price, setPrice] = useState(shownPrice);
+  const [date, setDate] = useState(target.date);
+  const [errors, setErrors] = useState<
+    Partial<Record<"units" | "price" | "date" | "form", string>>
+  >({});
+  const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
+
+  const u = parseFloat(units);
+  // An untouched price keeps all its decimals.
+  const newPrice = price === shownPrice ? target.price : parseFloat(price);
+  const rate = target.amountGBP / (target.units * target.price);
+  const total = u * newPrice * rate;
+  const { moveCash, control } = useCashFix(total > 0 ? target.amountGBP - total : 0);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy.current) return;
+    const next: typeof errors = {};
+    if (!(u > 0)) next.units = "Enter a number above zero.";
+    if (!(newPrice > 0)) next.price = "Enter a price above zero.";
+    if (!date) next.date = "Enter a date.";
+    else if (date > today()) next.date = "This date is in the future.";
+    setErrors(next);
+    if (Object.keys(next).length) return;
+    if (u === target.units && newPrice === target.price && date === target.date) return onClose();
+
+    busy.current = true;
+    setSaving(true);
+    try {
+      const { problem, changeId } = await correctPurchase({
+        data: {
+          purchaseId: target.purchaseId,
+          units: u,
+          date,
+          ...(newPrice !== target.price ? { price: newPrice, priceCurrency: target.currency } : {}),
+          adjustCashBalance: moveCash,
+        },
+      });
+      if (problem || !changeId) return setErrors({ form: problem ?? undefined });
+      saved("Purchase changed", changeId);
+      onClose();
+    } catch {
+      setErrors({ form: "That didn't save. Please try again." });
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} noValidate>
+      <div className="space-y-4">
+        <Field label="Units" error={errors.units}>
+          {(f) => (
+            <Input
+              {...f}
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              value={units}
+              onChange={(e) => setUnits(e.target.value)}
+              className={inputCls}
+            />
+          )}
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={`Price per unit (${priceUnit(target.currency)})`} error={errors.price}>
+            {(f) => (
+              <Input
+                {...f}
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                className={inputCls}
+              />
+            )}
+          </Field>
+          <Field label="Date bought" error={errors.date}>
+            {(f) => (
+              <Input
+                {...f}
+                type="date"
+                max={today()}
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className={inputCls}
+              />
+            )}
+          </Field>
+        </div>
+        {control}
+        {errors.form && (
+          <p role="alert" className="text-[13px] text-[var(--down)]">
+            {errors.form}
+          </p>
+        )}
+      </div>
+      <DialogFooter className="mt-6 gap-2">
+        <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={saving}>
+          {saving ? "Saving…" : "Save changes"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+// ─── Delete ──────────────────────────────────────────────────────────────────
+
+export function DeletePurchaseDialog({
+  target,
+  onClose,
+}: {
+  target: Purchase | null;
+  onClose: () => void;
+}) {
+  return (
+    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
+      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
+        {target && <DeleteBody key={target.purchaseId} target={target} onClose={onClose} />}
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function DeleteBody({ target, onClose }: { target: Purchase; onClose: () => void }) {
+  const saved = useSavedToast();
+  const [saving, setSaving] = useState(false);
+  const { moveCash, control } = useCashFix(target.amountGBP);
+
+  async function handleDelete() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { problem, changeId } = await removePurchase({
+        data: { purchaseId: target.purchaseId, returnToCashBalance: moveCash },
+      });
+      if (problem || !changeId) return void toast.error(problem);
+      saved("Purchase deleted", changeId);
+      onClose();
+    } catch {
+      toast.error("That didn't work. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Delete this purchase?</AlertDialogTitle>
+        <AlertDialogDescription className="leading-relaxed text-text-muted">
+          {fmtUnits(target.units)} {target.name} at {fmtPrice(target.price, target.currency)},
+          bought {fmtDate(target.date)}. The units come out of your holdings too.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      {control}
+      <AlertDialogFooter className="gap-2">
+        <AlertDialogCancel className="sm:mt-0">Cancel</AlertDialogCancel>
+        <Button variant="destructive" onClick={handleDelete} disabled={saving}>
+          {saving ? "Deleting…" : "Delete"}
+        </Button>
+      </AlertDialogFooter>
+    </>
+  );
+}
+
+// ─── Remove a whole holding ──────────────────────────────────────────────────
+
+export function RemoveHoldingDialog({
+  target,
+  onClose,
+  onSell,
+}: {
+  target: TradeTarget | null;
+  onClose: () => void;
+  onSell: (target: TradeTarget) => void;
+}) {
+  return (
+    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
+      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
+        {target && (
+          <RemoveBody key={target.ticker} target={target} onClose={onClose} onSell={onSell} />
+        )}
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function RemoveBody({
+  target,
+  onClose,
+  onSell,
+}: {
+  target: TradeTarget;
+  onClose: () => void;
+  onSell: (target: TradeTarget) => void;
+}) {
+  const saved = useSavedToast();
+  const [saving, setSaving] = useState(false);
+  const { data } = useQuery({
+    queryKey: ["transactions", "cost", target.ticker],
+    queryFn: () => getHoldingCost({ data: { ticker: target.ticker } }),
+  });
+  const { moveCash, control } = useCashFix(data?.costGBP ?? 0);
+
+  async function handleRemove() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { problem, changeId } = await removeHolding({
+        data: { ticker: target.ticker, returnToCashBalance: moveCash },
+      });
+      if (problem || !changeId) return void toast.error(problem);
+      saved(`${target.name} removed`, changeId);
+      onClose();
+    } catch {
+      toast.error("That didn't work. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Remove {target.name}?</AlertDialogTitle>
+        <AlertDialogDescription className="leading-relaxed text-text-muted">
+          Use this for something added by mistake. All {fmtUnits(target.units)} units go, and so do
+          the purchases in Transactions. If you sold it, record a sale instead.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      {control}
+      <AlertDialogFooter className="gap-2">
+        <AlertDialogCancel className="sm:mt-0">Cancel</AlertDialogCancel>
+        <Button
+          variant="ghost-line"
+          onClick={() => {
+            onSell({ ...target, mode: "sell" });
+            onClose();
+          }}
+        >
+          Record a sale
+        </Button>
+        <Button variant="destructive" onClick={handleRemove} disabled={saving || !data}>
+          {saving ? "Removing…" : "Remove"}
+        </Button>
+      </AlertDialogFooter>
+    </>
+  );
+}

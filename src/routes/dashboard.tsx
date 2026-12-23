@@ -33,11 +33,11 @@ import { ACTIVE_DOT, DotBar, DotGridPattern, DotLoader, endDot } from "@/compone
 import { AppShell } from "@/components/AppShell";
 import {
   AddHoldingDialog,
-  RemoveHoldingDialog,
   RowActions,
   TradeDialog,
   type TradeTarget,
 } from "@/components/HoldingDialogs";
+import { RemoveHoldingDialog } from "@/components/PurchaseDialogs";
 import { ChartSkeleton } from "@/components/Skeletons";
 import {
   Table,

@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { authMiddleware } from "@/fns/_middleware";
-import { EditError, recentChanges, undoChange } from "@/server/mcp/edits";
+import { EditError, ON_SITE, recentChanges, undoChange } from "@/server/mcp/edits";
 import { MCP_WRITE_SCOPE } from "@/server/mcp/scope";
 import { db } from "@/server/db/client";
 import {
@@ -63,7 +63,7 @@ export const disconnectApp = createServerFn({ method: "POST" })
 
 export const getAppChanges = createServerFn()
   .middleware([authMiddleware])
-  .handler(({ context }) => recentChanges(context.userId, 10));
+  .handler(({ context }) => recentChanges(context.userId, { limit: 10, appsOnly: true }));
 
 /** Returns a reason when it can't be undone, rather than failing. */
 export const undoAppChange = createServerFn({ method: "POST" })
@@ -71,7 +71,7 @@ export const undoAppChange = createServerFn({ method: "POST" })
   .validator((raw: unknown) => z.object({ changeId: z.number().int().positive() }).parse(raw))
   .handler(async ({ data, context }) => {
     try {
-      await undoChange({ userId: context.userId, appName: "You" }, data.changeId);
+      await undoChange({ userId: context.userId, appName: ON_SITE }, data.changeId);
       return { problem: null };
     } catch (e) {
       if (e instanceof EditError) return { problem: e.message };

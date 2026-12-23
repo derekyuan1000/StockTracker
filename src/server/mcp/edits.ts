@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { appChanges, cashFlows, holdings, lots, trades } from "@/server/db/schema";
 import { getFxRate } from "@/server/market/fx";
@@ -33,6 +33,9 @@ type Detail = {
 };
 
 type Editor = { userId: string; appName: string };
+
+/** The name edits made on the site itself are saved under. */
+export const ON_SITE = "You";
 
 /** A problem to explain to the person, not a fault. */
 export class EditError extends Error {}
@@ -392,7 +395,7 @@ async function findPurchase(userId: string, id: number) {
 }
 
 /** The transaction a purchase was saved with, if it can be told apart from the others. */
-async function tradeFor(userId: string, lot: Lot) {
+async function tradeFor(userId: string, lot: Lot, used: Trade[] = []) {
   const rows = await db
     .select()
     .from(trades)
@@ -407,7 +410,19 @@ async function tradeFor(userId: string, lot: Lot) {
       ),
     )
     .orderBy(desc(trades.id));
-  return rows[0] ?? null;
+  return rows.find((t) => !used.some((u) => u.id === t.id)) ?? null;
+}
+
+async function nameAndRate(userId: string, ticker: string) {
+  const [quote, { holding }] = await Promise.all([
+    fetchQuote(ticker).catch(() => null),
+    stateOf(userId, ticker),
+  ]);
+  const currency = quote?.currency ?? holding?.currency ?? "GBp";
+  const rate = await getFxRate(currency);
+  if (rate === 1 && currency !== "GBP")
+    throw new EditError(`The ${currency} exchange rate isn't available. Try again in a minute.`);
+  return { name: quote?.name ?? holding?.name ?? ticker, rate };
 }
 
 const stillThere = (state: State, lot: Lot) => {
@@ -433,30 +448,30 @@ export async function correctPurchase(
   const date = input.date ?? lot.dateBought;
   checkDate(date);
   const units = input.units ?? lot.units;
-  const q = await priceOf(
-    lot.ticker,
-    date,
-    input.price != null ? { price: input.price, currency: input.priceCurrency! } : undefined,
-  ).catch((e) => {
-    // Keeping the old price doesn't need a close for the new date.
-    if (input.price == null && e instanceof EditError && /no price/.test(e.message)) return null;
-    throw e;
-  });
-  const price = input.price != null && q ? q.price : lot.buyPrice;
+  // Keeping the old price doesn't need looking up, so a delisted share can still be fixed.
+  const q =
+    input.price != null
+      ? await priceOf(lot.ticker, date, { price: input.price, currency: input.priceCurrency! })
+      : null;
+  const price = q ? q.price : lot.buyPrice;
   const next: Lot = { ...lot, units, buyPrice: price, dateBought: date };
   if (fingerprint(next) === fingerprint(lot))
     throw new EditError("That's what it already says, so there's nothing to change.");
-  const quote = q ?? (await fetchQuote(lot.ticker));
-  const rate = q?.rate ?? (await getFxRate(quote.currency));
-  const old = await tradeFor(userId, lot);
+  const [old, { name, rate: rateNow }] = await Promise.all([
+    tradeFor(userId, lot),
+    nameAndRate(userId, lot.ticker),
+  ]);
+  // Keep the exchange rate it was saved at, unless that was clearly wrong.
+  const rateThen = old ? old.amountGBP / (old.units * old.price) : rateNow;
+  const rate = Math.abs(rateThen / rateNow - 1) < 0.3 ? rateThen : rateNow;
   const amountGBP = units * price * rate;
-  const difference = amountGBP - lot.units * lot.buyPrice * rate;
+  const difference = amountGBP - (old?.amountGBP ?? lot.units * lot.buyPrice * rate);
 
   const result = await change(editor, lot.ticker, async (state) => {
     stillThere(state, lot);
     return {
       summary:
-        `Changed a ${quote.name} purchase from ${count(lot.units)} at ${lot.buyPrice} on ${lot.dateBought} ` +
+        `Changed a ${name} purchase from ${count(lot.units)} at ${lot.buyPrice} on ${lot.dateBought} ` +
         `to ${count(units)} at ${price} on ${date}`,
       statements: [
         db
@@ -483,13 +498,9 @@ export async function removePurchase(
 ) {
   const { userId } = editor;
   const lot = await findPurchase(userId, input.purchaseId);
-  const [old, quote] = await Promise.all([
-    tradeFor(userId, lot),
-    fetchQuote(lot.ticker).catch(() => null),
-  ]);
-  const { holding } = await stateOf(userId, lot.ticker);
-  const rate = await getFxRate(quote?.currency ?? holding?.currency ?? "GBp");
-  const cost = old?.amountGBP ?? lot.units * lot.buyPrice * rate;
+  const old = await tradeFor(userId, lot);
+  const cost =
+    old?.amountGBP ?? lot.units * lot.buyPrice * (await nameAndRate(userId, lot.ticker)).rate;
 
   const result = await change(editor, lot.ticker, async (state) => {
     stillThere(state, lot);
@@ -514,6 +525,50 @@ export async function removePurchase(
   return old
     ? result
     : { ...result, note: "No matching line was found in Transactions, so that list is unchanged." };
+}
+
+async function whatItCost(userId: string, bought: Lot[], rate: number) {
+  const old: Trade[] = [];
+  let cost = 0;
+  for (const lot of bought) {
+    const trade = await tradeFor(userId, lot, old);
+    if (trade) old.push(trade);
+    cost += trade?.amountGBP ?? lot.units * lot.buyPrice * rate;
+  }
+  return { old, cost };
+}
+
+/** What `removeHolding` would put back into cash. */
+export async function holdingCost(userId: string, ticker: string) {
+  const [{ rate }, state] = await Promise.all([
+    nameAndRate(userId, ticker),
+    stateOf(userId, ticker),
+  ]);
+  return { costGBP: (await whatItCost(userId, state.lots, rate)).cost };
+}
+
+/** Takes out everything held in one share, with the transactions it was bought in. */
+export async function removeHolding(
+  editor: Editor,
+  input: { ticker: string; returnToCashBalance: boolean },
+) {
+  const { userId } = editor;
+  const { ticker } = input;
+  const { name, rate } = await nameAndRate(userId, ticker);
+  return change(editor, ticker, async (state) => {
+    if (!state.holding) throw new EditError("That has already been removed.");
+    const { old, cost } = await whatItCost(userId, state.lots, rate);
+    return {
+      summary: `Removed ${name}, ${count(state.lots.reduce((n, l) => n + l.units, 0))} units`,
+      statements: [
+        db.delete(lots).where(and(eq(lots.userId, userId), eq(lots.ticker, ticker))),
+        db.delete(holdings).where(and(eq(holdings.userId, userId), eq(holdings.ticker, ticker))),
+      ],
+      after: { held: false, lots: [] },
+      cash: input.returnToCashBalance ? cost : 0,
+      removedTrades: old,
+    };
+  });
 }
 
 // ─── Notes ───────────────────────────────────────────────────────────────────
@@ -545,7 +600,7 @@ export async function saveNotes(
 
 // ─── Undo ────────────────────────────────────────────────────────────────────
 
-export async function recentChanges(userId: string, limit = 20) {
+export async function recentChanges(userId: string, { limit = 20, appsOnly = false } = {}) {
   const rows = await db
     .select({
       id: appChanges.id,
@@ -555,7 +610,9 @@ export async function recentChanges(userId: string, limit = 20) {
       undoneAt: appChanges.undoneAt,
     })
     .from(appChanges)
-    .where(eq(appChanges.userId, userId))
+    .where(
+      and(eq(appChanges.userId, userId), appsOnly ? ne(appChanges.appName, ON_SITE) : undefined),
+    )
     .orderBy(desc(appChanges.seq))
     .limit(limit);
   return rows.map((r) => ({

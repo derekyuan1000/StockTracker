@@ -20,11 +20,11 @@ import {
 import { AppShell } from "@/components/AppShell";
 import {
   AddHoldingDialog,
-  RemoveHoldingDialog,
   RowActions,
   TradeDialog,
   type TradeTarget,
 } from "@/components/HoldingDialogs";
+import { RemoveHoldingDialog } from "@/components/PurchaseDialogs";
 import { getPortfolio } from "@/fns/holdings";
 import { compute, type Bucket, type Holding } from "@stocktracker/shared";
 import { dirClass, fmtGBP, fmtGBPSigned, fmtHeld, fmtPct, fmtPrice, fmtUnits } from "@/lib/format";

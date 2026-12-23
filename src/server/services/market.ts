@@ -3,6 +3,7 @@ import { db } from "@/server/db/client";
 import { quoteCache } from "@/server/db/schema";
 import {
   fetchEarnings,
+  fetchCloseOn,
   fetchHistory,
   fetchNews,
   fetchQuote,
@@ -25,20 +26,7 @@ export async function getPriceHistory(ticker: string, range: string) {
 // ─── getPriceForDate ─────────────────────────────────────────────────────────
 
 export async function getPriceForDate(ticker: string, date: string) {
-  try {
-    const history = await fetchHistory(ticker, "All" as HistoryRange);
-    if (history.length > 0) {
-      const target = new Date(date).getTime();
-      const bar = history.reduce((best, b) =>
-        Math.abs(b.ts - target) < Math.abs(best.ts - target) ? b : best,
-      );
-      if (bar.close > 0) return { price: bar.close };
-    }
-    const q = await fetchQuote(ticker);
-    return { price: q.lastPrice ?? 0 };
-  } catch {
-    return { price: 0 };
-  }
+  return { price: (await fetchCloseOn(ticker, date).catch(() => null)) ?? 0 };
 }
 
 // ─── getQuotes ───────────────────────────────────────────────────────────────

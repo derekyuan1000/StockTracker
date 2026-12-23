@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import {
   addHolding,
   addLot,
-  deleteHolding,
   getCashFlows,
   getPriceForDate,
   searchTicker,
@@ -22,15 +21,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -214,7 +204,8 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
     const next: Errors = {};
     if (!ticker.trim()) next.ticker = "Choose a company or fund.";
     else if (settled && canPrice && auto && !auto.price && ownPrice === null)
-      next.ticker = "We can't find this one. Pick it from the list, or type the price yourself.";
+      next.ticker =
+        "There's no price for this on that date. Pick it from the list, or type the price yourself.";
     if (!(u > 0)) next.units = "Enter how many you own.";
     if (!date) next.date = "Enter the date you bought it.";
     else if (date > today()) next.date = "This date is in the future.";
@@ -620,66 +611,6 @@ function TradeForm({ target, onClose }: { target: TradeTarget; onClose: () => vo
         </Button>
       </DialogFooter>
     </form>
-  );
-}
-
-// ─── Remove ──────────────────────────────────────────────────────────────────
-
-export function RemoveHoldingDialog({
-  target,
-  onClose,
-  onSell,
-}: {
-  target: TradeTarget | null;
-  onClose: () => void;
-  onSell: (target: TradeTarget) => void;
-}) {
-  const refresh = useRefreshPortfolio();
-  const [saving, setSaving] = useState(false);
-
-  async function handleDelete() {
-    if (!target || saving) return;
-    setSaving(true);
-    try {
-      await deleteHolding({ data: { ticker: target.ticker } });
-      refresh();
-      toast.success(`${target.name} removed`);
-      onClose();
-    } catch {
-      toast.error("That didn't work. Please try again.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Remove {target?.name}?</AlertDialogTitle>
-          <AlertDialogDescription className="leading-relaxed text-text-muted">
-            Use this for something added by mistake. All {target ? fmtUnits(target.units) : ""}{" "}
-            units go, your cash stays the same, and it can&rsquo;t be undone. If you sold it, record
-            a sale instead.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter className="gap-2">
-          <AlertDialogCancel className="sm:mt-0">Cancel</AlertDialogCancel>
-          <Button
-            variant="ghost-line"
-            onClick={() => {
-              if (target) onSell({ ...target, mode: "sell" });
-              onClose();
-            }}
-          >
-            Record a sale
-          </Button>
-          <Button variant="destructive" onClick={handleDelete} disabled={saving}>
-            {saving ? "Removing…" : "Remove"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 
