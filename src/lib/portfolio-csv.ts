@@ -69,7 +69,7 @@ export function parsePortfolioCSV(text: string): {
     if (cells.every((c) => !c.trim())) return;
 
     const symbol = get("ticker").toUpperCase();
-    // Without a type column, as in this site's own export, every row is a purchase.
+    // Files this site exported before 2027 have no type column, and every row is a purchase.
     const type = (at.type < 0 ? "buy" : get("type")).toLowerCase();
     const skip = (why: string) =>
       skipped.push({ line, what: [type, symbol].filter(Boolean).join(" ") || "Row", why });
@@ -115,4 +115,42 @@ export function parsePortfolioCSV(text: string): {
     });
   });
   return { rows, skipped };
+}
+
+type ExportTrade = {
+  type: string;
+  ticker: string;
+  name: string;
+  units: number;
+  price: number;
+  amountGBP: number;
+  currency: string | null;
+  date: string;
+};
+type ExportFlow = { type: string; amountGBP: number; date: string; note: string };
+
+/** Everything bought, sold, paid in and taken out, oldest first. The importer reads it back. */
+export function historyCSV(trades: ExportTrade[], flows: ExportFlow[]): string {
+  const say = (type: string) => type[0].toUpperCase() + type.slice(1);
+  // Both lists arrive newest first. Turned round, trades made on one day stay in order.
+  const rows = [
+    ...[...flows]
+      .reverse()
+      .map((f) => [f.date, say(f.type), "", "", "", "", "", f.amountGBP.toFixed(2), f.note]),
+    ...[...trades]
+      .reverse()
+      .map((t) => [
+        t.date,
+        say(t.type),
+        t.ticker,
+        t.name,
+        t.units,
+        t.price,
+        t.currency ?? "",
+        t.amountGBP.toFixed(2),
+        "",
+      ]),
+  ].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const fields = ["Date", "Type", "Ticker", "Company", "Units", "Price", "Currency", "Amount (£)"];
+  return "\uFEFF" + Papa.unparse({ fields: [...fields, "Note"], data: rows });
 }

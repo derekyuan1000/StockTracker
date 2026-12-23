@@ -202,6 +202,7 @@ function SummaryPage() {
   const allValues = mergedHistory.length
     ? [
         ...mergedHistory.map((h) => h.value),
+        ...mergedHistory.map((h) => h.cost),
         ...(benchmark
           ? mergedHistory.map((h) => (h as { benchValue?: number }).benchValue ?? h.value)
           : []),
@@ -481,22 +482,21 @@ function SummaryPage() {
                     fmtGBP(v),
                     name === "benchValue"
                       ? (BENCHMARKS.find((b) => b.ticker === benchmark)?.label ?? "Benchmark")
-                      : "Portfolio",
+                      : name === "cost"
+                        ? "Cost"
+                        : "Portfolio",
                   ]}
                 />
-                {p.cost > 0 && (
-                  <ReferenceLine
-                    y={p.cost}
-                    stroke="var(--down)"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: `Cost ${fmtAxisGBP(p.cost)}`,
-                      fill: "var(--down)",
-                      fontSize: 10,
-                      position: "insideTopLeft",
-                    }}
-                  />
-                )}
+                <Line
+                  type="stepAfter"
+                  dataKey="cost"
+                  stroke="var(--down)"
+                  strokeWidth={1}
+                  strokeDasharray="4 4"
+                  dot={false}
+                  activeDot={false}
+                  isAnimationActive={false}
+                />
                 <Area
                   type="monotone"
                   dataKey="value"
@@ -533,6 +533,10 @@ function SummaryPage() {
               </ComposedChart>
             </ResponsiveContainer>
           </div>
+          <p className="mt-3 text-[13px] text-text-muted">
+            What your shares were worth each day, with what they cost as the dashed line. Cash
+            isn&rsquo;t counted, so both drop when you sell.
+          </p>
         </div>
       </section>
 

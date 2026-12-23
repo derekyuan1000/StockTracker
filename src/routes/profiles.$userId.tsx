@@ -12,6 +12,7 @@ import {
   ComposedChart,
   Pie,
   PieChart,
+  Line,
   ReferenceLine,
   ResponsiveContainer,
   Sector,
@@ -517,21 +518,21 @@ function ProfilePage() {
                       labelStyle={CHART_TOOLTIP_LABEL}
                       itemStyle={CHART_TOOLTIP_ITEM}
                       labelFormatter={(t) => new Date(t as number).toLocaleString("en-GB")}
-                      formatter={(v: number) => [fmtGBP(v), "Portfolio"]}
+                      formatter={(v: number, name: string) => [
+                        fmtGBP(v),
+                        name === "cost" ? "Cost" : "Portfolio",
+                      ]}
                     />
-                    {p.cost > 0 && (
-                      <ReferenceLine
-                        y={p.cost}
-                        stroke="var(--down)"
-                        strokeDasharray="4 4"
-                        label={{
-                          value: `Cost £${(p.cost / 1000).toFixed(1)}k`,
-                          fill: "var(--down)",
-                          fontSize: 10,
-                          position: "insideTopLeft",
-                        }}
-                      />
-                    )}
+                    <Line
+                      type="stepAfter"
+                      dataKey="cost"
+                      stroke="var(--down)"
+                      strokeWidth={1}
+                      strokeDasharray="4 4"
+                      dot={false}
+                      activeDot={false}
+                      isAnimationActive={false}
+                    />
                     <Area
                       type="monotone"
                       dataKey="value"
@@ -545,6 +546,10 @@ function ProfilePage() {
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
+              <p className="mt-3 text-[13px] text-text-muted">
+                What the shares were worth each day, with what they cost as the dashed line. Cash
+                isn&rsquo;t counted, so both drop after a sale.
+              </p>
             </div>
           </section>
 

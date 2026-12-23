@@ -89,4 +89,8 @@ export interface NewsItem {
 export interface SearchResult {
   ticker: string;
   name: string;
+  /** Where it's listed, for example London or NASDAQ. */
+  exchange: string;
+  /** EQUITY, ETF, FUTURE and so on. */
+  kind: string;
 }

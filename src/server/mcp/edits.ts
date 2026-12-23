@@ -621,27 +621,50 @@ export async function removePurchase(
     : { ...result, note: "No matching line was found in Transactions, so that list is unchanged." };
 }
 
-async function whatItCost(userId: string, bought: Lot[], currency: string) {
+/**
+ * What removing a holding does to its lines in Transactions. A purchase that has been part sold
+ * is cut down to the part that was, so past sales keep the shares they sold.
+ */
+async function removalOf(userId: string, ticker: string, state: State, currency: string) {
   const old: Trade[] = [];
+  const cutDown: Trade[] = [];
   let cost = 0;
-  for (const lot of bought) {
+  const all = await tradesOf(userId, ticker);
+  const known = explain(all, state.lots);
+  if (known) {
+    for (const [id, lot] of known.pairs) {
+      const trade = all.find((t) => t.id === id)!;
+      const sold = trade.units - lot.units;
+      old.push(trade);
+      if (sold > 1e-9) {
+        const amountGBP = (trade.amountGBP * sold) / trade.units;
+        cutDown.push({ ...trade, units: sold, amountGBP });
+        cost += trade.amountGBP - amountGBP;
+      } else cost += trade.amountGBP;
+    }
+    return { old, cutDown, cost, linked: true };
+  }
+  for (const lot of state.lots) {
     const trade = await tradeFor(userId, lot, old);
     if (trade) old.push(trade);
     cost += trade?.amountGBP ?? (await costInPounds(lot, currency));
   }
-  return { old, cost };
+  return { old, cutDown, cost, linked: false };
 }
 
-/** What `removeHolding` would put back into cash. */
+/** What `removeHolding` would do, to show before it's done. */
 export async function holdingCost(userId: string, ticker: string) {
   const [{ currency }, state] = await Promise.all([
     nameAndCurrency(userId, ticker),
     stateOf(userId, ticker),
   ]);
   const paid = state.lots.map((l) => l.paidFromCash);
+  const { cost, cutDown, linked } = await removalOf(userId, ticker, state, currency);
   return {
-    costGBP: (await whatItCost(userId, state.lots, currency)).cost,
+    costGBP: cost,
     paidFromCash: paid.every((p) => p === true) ? true : paid.includes(false) ? false : null,
+    partSold: cutDown.length > 0,
+    linked,
   };
 }
 
@@ -655,7 +678,7 @@ export async function removeHolding(
   const { name, currency } = await nameAndCurrency(userId, ticker);
   return change(editor, ticker, async (state) => {
     if (!state.holding) throw new EditError("That has already been removed.");
-    const { old, cost } = await whatItCost(userId, state.lots, currency);
+    const { old, cutDown, cost } = await removalOf(userId, ticker, state, currency);
     return {
       summary: `Removed ${name}, ${count(state.lots.reduce((n, l) => n + l.units, 0))} units`,
       statements: [
@@ -665,6 +688,7 @@ export async function removeHolding(
       after: { held: false, lots: [] },
       cash: input.returnToCashBalance ? cost : 0,
       removedTrades: old,
+      addedTrades: cutDown,
     };
   });
 }

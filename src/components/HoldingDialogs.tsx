@@ -17,6 +17,11 @@ import {
 
 const today = localToday;
 
+/** While a list of matches is open, Escape closes the list and not the whole form. */
+const keepOpenForList = (e: KeyboardEvent) => {
+  if (document.querySelector("[data-matches]")) e.preventDefault();
+};
+
 /** Everything a trade can change on screen. */
 export function useRefreshPortfolio() {
   const queryClient = useQueryClient();
@@ -115,6 +120,7 @@ export function AddHoldingDialog({ open, onClose }: { open: boolean; onClose: ()
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
         onPointerDownOutside={stay}
+        onEscapeKeyDown={keepOpenForList}
         className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong"
       >
         <DialogHeader>
@@ -132,6 +138,7 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
   const listId = useId();
   const [ticker, setTicker] = useState("");
   const [name, setName] = useState("");
+  const [where, setWhere] = useState("");
   const [units, setUnits] = useState("");
   const [date, setDate] = useState(today);
   const [ownPrice, setOwnPrice] = useState<string | null>(null);
@@ -172,10 +179,11 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
   const ratio = known && ownPrice !== null ? parseFloat(ownPrice) / auto.price : 1;
   const oddPrice = ratio > 20 || (ratio > 0 && ratio < 0.05);
 
-  function pick(s: { ticker: string; name: string }) {
+  function pick(s: { ticker: string; name: string; exchange: string }) {
     setTicker(s.ticker);
     setLookup(s.ticker);
     setName(s.name);
+    setWhere(s.exchange);
     setListOpen(false);
     setActive(-1);
     setErrors((e) => ({ ...e, ticker: undefined }));
@@ -185,14 +193,17 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
     if (!options.length) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      setActive((a) => (a + step + options.length) % options.length);
+      const last = options.length - 1;
+      const next =
+        e.key === "ArrowDown" ? (active >= last ? 0 : active + 1) : active <= 0 ? last : active - 1;
+      setActive(next);
+      document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter" && active >= 0) {
       e.preventDefault();
       pick(options[active]);
     } else if (e.key === "Escape") {
-      e.stopPropagation();
       setListOpen(false);
+      setActive(-1);
     }
   }
 
@@ -229,7 +240,10 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
       });
       if (problem) return setErrors({ form: problem });
       refresh();
-      toast.success(`${name || ticker.trim().toUpperCase()} added`, { description: note });
+      toast.success(`${name || ticker.trim().toUpperCase()} added`, {
+        // The form already said where its own price came from.
+        description: ownPrice !== null ? note : undefined,
+      });
       onClose();
     } catch {
       setErrors({ form: "That didn't save. Please try again." });
@@ -243,7 +257,15 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
     <form onSubmit={handleSubmit} noValidate>
       <div className="space-y-4">
         <div className="relative">
-          <Field label="Company or fund" error={errors.ticker} hint={listOpen ? undefined : name}>
+          <Field
+            label="Company or fund"
+            error={errors.ticker}
+            hint={
+              listOpen || !name
+                ? undefined
+                : `${name}${where && ` on ${where}`}${currency ? `, priced in ${priceUnit(currency)}` : ""}`
+            }
+          >
             {(p) => (
               <Input
                 {...p}
@@ -272,6 +294,7 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
           {options.length > 0 && (
             <ul
               id={listId}
+              data-matches
               role="listbox"
               aria-label="Matches"
               className="absolute inset-x-0 top-[3.9rem] z-50 max-h-56 overflow-auto rounded-sm border border-hairline bg-[var(--surface-card)] py-1 shadow-lg"
@@ -287,10 +310,19 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
                     pick(s);
                   }}
                   onMouseEnter={() => setActive(i)}
-                  className={`flex cursor-pointer items-baseline justify-between gap-3 px-3 py-2.5 text-sm ${i === active ? "bg-[var(--surface-elevated)]" : ""}`}
+                  className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm ${i === active ? "bg-[var(--surface-elevated)]" : ""}`}
                 >
-                  <span className="truncate text-text-strong">{s.name}</span>
-                  <span className="shrink-0 text-[13px] text-text-muted">{s.ticker}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`size-2 shrink-0 rounded-full bg-[var(--primary)] ${i === active ? "" : "invisible"}`}
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate text-text-strong">{s.name}</span>
+                    <span className="block truncate text-[13px] text-text-muted">
+                      {s.ticker}
+                      {s.exchange && `, ${s.exchange}`}
+                    </span>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -451,15 +483,26 @@ function TradeForm({ target, onClose }: { target: TradeTarget; onClose: () => vo
   const refresh = useRefreshPortfolio();
   const [mode, setMode] = useState(target.mode);
   const [units, setUnits] = useState("");
-  const [price, setPrice] = useState(target.lastPrice > 0 ? target.lastPrice.toFixed(2) : "");
+  const [ownPrice, setOwnPrice] = useState<string | null>(null);
   const [date, setDate] = useState(today);
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
 
   const u = parseFloat(units);
+  const isToday = date === today();
+  const { data: day, isFetching } = useQuery({
+    queryKey: ["price-for-date", target.ticker, date],
+    queryFn: () => getPriceForDate({ data: { ticker: target.ticker, date } }),
+    enabled: !!date && date <= today(),
+    staleTime: 60_000,
+  });
+  // Today's is the price on screen. Any other day's is what it closed at.
+  const suggested = isToday ? target.lastPrice : (day?.price ?? 0);
+  const price = ownPrice ?? (suggested > 0 ? suggested.toFixed(2) : "");
   const p = parseFloat(price);
-  const rate = target.fxToGBP ?? 0;
+  // The rate it will be saved at.
+  const rate = day?.rate || (isToday ? (target.fxToGBP ?? 0) : 0);
   const total = u * p * rate;
   const buying = mode === "buy";
   const { fromCash, control } = useCashChoice(total);
@@ -470,7 +513,10 @@ function TradeForm({ target, onClose }: { target: TradeTarget; onClose: () => vo
     const next: Errors = {};
     if (!(u > 0)) next.units = "Enter a number above zero.";
     else if (!buying && u > target.units) next.units = `You own ${fmtUnits(target.units)}.`;
-    if (!(p > 0)) next.price = "Enter a price above zero.";
+    if (!(p > 0))
+      next.price = isFetching
+        ? "Still looking up the price. One moment."
+        : "Enter a price above zero.";
     if (!date) next.date = "Enter a date.";
     else if (date > today()) next.date = "This date is in the future.";
     setErrors(next);
@@ -564,7 +610,27 @@ function TradeForm({ target, onClose }: { target: TradeTarget; onClose: () => vo
           )}
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label={`Price per unit (${priceUnit(target.currency)})`} error={errors.price}>
+          <Field
+            label={`Price per unit (${priceUnit(target.currency)})`}
+            error={errors.price}
+            hint={
+              ownPrice !== null && suggested > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setOwnPrice(null)}
+                  className="text-left text-text-strong underline underline-offset-4"
+                >
+                  Use {fmtPrice(suggested, target.currency)}
+                </button>
+              ) : isToday ? undefined : isFetching ? (
+                "Looking up the price…"
+              ) : suggested > 0 ? (
+                "Closing price that day"
+              ) : (
+                "No price for that day. Type yours."
+              )
+            }
+          >
             {(f) => (
               <Input
                 {...f}
@@ -574,7 +640,7 @@ function TradeForm({ target, onClose }: { target: TradeTarget; onClose: () => vo
                 step="any"
                 value={price}
                 onChange={(e) => {
-                  setPrice(e.target.value);
+                  setOwnPrice(e.target.value);
                   setErrors((x) => ({ ...x, price: undefined }));
                 }}
                 className={inputCls}

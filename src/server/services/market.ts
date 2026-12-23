@@ -14,8 +14,10 @@ import type { HistoryRange } from "@/server/market/types";
 
 // ─── searchTicker ─────────────────────────────────────────────────────────────
 
+/** Things you can own. Futures, options and indexes only get picked by mistake. */
 export async function searchTicker(query: string) {
-  return searchSymbols(query);
+  const found = await searchSymbols(query);
+  return found.filter((f) => !["FUTURE", "OPTION", "INDEX"].includes(f.kind));
 }
 
 // ─── getPriceHistory ─────────────────────────────────────────────────────────
@@ -26,7 +28,6 @@ export async function getPriceHistory(ticker: string, range: string) {
 
 // ─── getPriceForDate ─────────────────────────────────────────────────────────
 
-/** The close on a day, with its currency and the pounds you'd have got for one of them. */
 /** The close on a day, with its currency and what one unit of that was worth in pounds. */
 export async function getPriceForDate(ticker: string, date: string) {
   const quote = await fetchQuote(ticker).catch(() => null);

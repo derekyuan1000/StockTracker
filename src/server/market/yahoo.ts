@@ -1,3 +1,4 @@
+import { londonFirst } from "@/lib/listings";
 import { and, eq, gt } from "drizzle-orm";
 import { db } from "../db/client";
 import { quoteCache } from "../db/schema";
@@ -676,7 +677,14 @@ export async function searchSymbols(query: string): Promise<SearchResult[]> {
   if (!res.ok) return [];
   const json = await res.json();
   const quotes = (json?.quotes ?? []) as unknown[];
-  return quotes
-    .filter((q) => q.symbol && q.shortname)
-    .map((q) => ({ ticker: q.symbol as string, name: q.shortname as string }));
+  return londonFirst(
+    quotes
+      .filter((q) => q.symbol && (q.longname || q.shortname))
+      .map((q) => ({
+        ticker: q.symbol as string,
+        name: ((q.longname || q.shortname) as string).replace(/\s{2,}/g, " ").trim(),
+        exchange: (q.exchDisp as string) ?? "",
+        kind: (q.quoteType as string) ?? "",
+      })),
+  );
 }

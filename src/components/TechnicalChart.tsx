@@ -150,9 +150,10 @@ function MacdBar(raw: unknown): React.ReactElement {
   return (
     <rect
       x={x}
-      y={y}
+      // Below zero the height comes in negative, and SVG draws nothing for that.
+      y={Math.min(y, y + height)}
       width={Math.max(width - 1, 1)}
-      height={height}
+      height={Math.abs(height)}
       fill={isPos ? "var(--up)" : "var(--down)"}
       fillOpacity={0.6}
     />
@@ -404,8 +405,8 @@ export function TechnicalChart({
       return at >= view[0] - 0.01 && at <= view[1] + 0.01;
     });
     const use = seen.length ? seen : rows;
-    const low = Math.min(...use.map((r) => r.low));
-    const high = Math.max(...use.map((r) => r.high));
+    const low = Math.min(...use.map((r) => Math.min(r.low, r.bollLower ?? r.low)));
+    const high = Math.max(...use.map((r) => Math.max(r.high, r.bollUpper ?? r.high)));
     const pad = (high - low) * 0.06 || high * 0.001;
     return [low - pad, high + pad];
   }, [rows, view]);
@@ -666,45 +667,23 @@ export function TechnicalChart({
                       />
                       <Tooltip content={priceTooltip} />
 
-                      {indicators.bollinger && (
-                        <>
+                      {/* An array, because Recharts doesn't look inside a fragment. */}
+                      {indicators.bollinger &&
+                        (["Upper", "Mid", "Lower"] as const).map((band) => (
                           <Line
+                            key={band}
                             type="monotone"
-                            dataKey="bollUpper"
+                            dataKey={`boll${band}`}
                             stroke="var(--text-strong)"
                             strokeWidth={1}
-                            strokeDasharray="4 3"
-                            strokeOpacity={0.7}
+                            strokeDasharray={band === "Mid" ? undefined : "4 3"}
+                            strokeOpacity={band === "Mid" ? 0.5 : 0.7}
                             dot={false}
                             isAnimationActive={false}
                             connectNulls={false}
-                            name="BB Upper"
+                            name={`BB ${band}`}
                           />
-                          <Line
-                            type="monotone"
-                            dataKey="bollMid"
-                            stroke="var(--text-strong)"
-                            strokeWidth={1}
-                            strokeOpacity={0.5}
-                            dot={false}
-                            isAnimationActive={false}
-                            connectNulls={false}
-                            name="BB Mid"
-                          />
-                          <Line
-                            type="monotone"
-                            dataKey="bollLower"
-                            stroke="var(--text-strong)"
-                            strokeWidth={1}
-                            strokeDasharray="4 3"
-                            strokeOpacity={0.7}
-                            dot={false}
-                            isAnimationActive={false}
-                            connectNulls={false}
-                            name="BB Lower"
-                          />
-                        </>
-                      )}
+                        ))}
 
                       {indicators.ma &&
                         SMA_PERIODS.map((p) => (
