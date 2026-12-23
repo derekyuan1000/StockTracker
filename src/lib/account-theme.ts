@@ -33,7 +33,8 @@ export function useAccountTheme() {
     enabled: !!session?.user,
   });
   const chosen = settings?.themeChosen ? settings.theme : null;
-  const unset = settings?.themeChosen === false;
+  // Settings can arrive before the session does, and without a session nothing gets saved.
+  const unset = !!session?.user && settings?.themeChosen === false;
 
   useEffect(() => {
     if (chosen) setTheme(chosen);

@@ -28,6 +28,7 @@ import {
   fmtPrice,
   tradeCurrency,
 } from "@/lib/format";
+import { historyCSV } from "@/lib/portfolio-csv";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -68,39 +69,8 @@ export const Route = createFileRoute("/transactions")({
   component: TransactionsPage,
 });
 
-type Tx = Awaited<ReturnType<typeof getTransactions>>[number];
-function exportCSV(rows: Tx[]) {
-  const cols = [
-    "Date",
-    "Ticker",
-    "Company",
-    "Units",
-    "Buy price",
-    "Currency",
-    "Cost (£)",
-    "Last price",
-    "Value (£)",
-    "Gain (£)",
-    "Gain (%)",
-  ];
-  const data = rows.map((r) => [
-    r.dateBought,
-    r.ticker,
-    r.name,
-    r.units,
-    Number(r.buyPrice.toFixed(6)),
-    r.currency,
-    r.costGBP.toFixed(2),
-    r.lastPrice > 0 ? r.lastPrice.toFixed(2) : "",
-    r.lastPrice > 0 ? r.valueGBP.toFixed(2) : "",
-    r.lastPrice > 0 ? r.gainGBP.toFixed(2) : "",
-    r.lastPrice > 0 ? r.gainPct.toFixed(2) : "",
-  ]);
-  const csv = [cols, ...data]
-    .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
+function downloadCSV(csv: string) {
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = `transactions-${localToday()}.csv`;
@@ -203,8 +173,8 @@ function TransactionsTab() {
           <Button
             variant="ghost-line"
             className="border-hairline text-text-muted hover:text-text-strong"
-            onClick={() => exportCSV(transactions)}
-            disabled={transactions.length === 0}
+            onClick={() => downloadCSV(historyCSV(tradeRows, manualFlows))}
+            disabled={combined.length === 0}
           >
             <Download className="mr-2 h-4 w-4" />
             Export CSV
@@ -231,7 +201,9 @@ function TransactionsTab() {
       <Card className="overflow-x-auto">
         <div className="flex items-center justify-between border-b border-hairline px-6 py-3">
           <span className="eyebrow text-text-muted">Transaction history</span>
-          <span className="num text-xs text-text-muted">{combined.length} entries</span>
+          <span className="num text-xs text-text-muted">
+            {combined.length} {combined.length === 1 ? "entry" : "entries"}
+          </span>
         </div>
         <Table className="min-w-[680px]">
           <TableHeader>

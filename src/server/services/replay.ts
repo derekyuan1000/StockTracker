@@ -16,6 +16,8 @@ export type ReplayLot = OwnedLot & { tradeId: number };
 
 export type Replayed = {
   lots: ReplayLot[];
+  /** Which purchase each sale came out of. */
+  used: { saleId: number; buyId: number; units: number; date: string }[];
   /** Gain on everything sold, using `costOf` for what each unit cost. */
   realised: number;
   /** Sales of more than was owned. */
@@ -29,6 +31,7 @@ export function replay(trades: ReplayTrade[], costOf: (t: ReplayTrade) => number
   const costs = new Map<number, number>();
   let lots: ReplayLot[] = [];
   let realised = 0;
+  const used: Replayed["used"] = [];
   const short = new Set<number>();
   const early = new Set<number>();
   for (const t of trades) {
@@ -42,19 +45,20 @@ export function replay(trades: ReplayTrade[], costOf: (t: ReplayTrade) => number
     if (t.type !== "sell") continue;
     let left = t.units;
     for (const lot of lots) {
-      const used = Math.min(left, lot.units);
-      if (used <= 0) continue;
-      if (lot.dateBought > t.date && used > 1e-9) early.add(t.id);
-      left -= used;
-      realised -= costs.get(lot.tradeId)! * used;
+      const units = Math.min(left, lot.units);
+      if (units <= 0) continue;
+      if (lot.dateBought > t.date && units > 1e-9) early.add(t.id);
+      used.push({ saleId: t.id, buyId: lot.tradeId, units, date: t.date });
+      left -= units;
+      realised -= costs.get(lot.tradeId)! * units;
       // Decimals don't always come out even, so a sliver counts as none.
-      lot.units = lot.units - used > 1e-9 ? lot.units - used : 0;
+      lot.units = lot.units - units > 1e-9 ? lot.units - units : 0;
     }
     if (left > 1e-9) short.add(t.id);
     realised += t.amountGBP;
     lots = lots.filter((l) => l.units > 0);
   }
-  return { lots, realised, short, early };
+  return { lots, used, realised, short, early };
 }
 
 const byId = (a: ReplayTrade, b: ReplayTrade) => a.id - b.id;

@@ -205,7 +205,7 @@ export function createMcpServer(access: McpAccess) {
     {
       title: "Compare with an index",
       description:
-        "What the holdings are worth now against what the same money, put into an index on the same dates, would be worth. Leaves out cash and anything already sold.",
+        "What the holdings are worth now against what the same money, put into an index on the same dates, would be worth. The history includes shares sold since, for as long as they were held. Leaves out cash.",
       inputSchema: {
         index: z.enum(indexNames).default("FTSE 100"),
         range: z.enum(["1M", "6M", "YTD", "1Y", "All"]).default("1Y"),

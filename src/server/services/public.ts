@@ -219,7 +219,7 @@ export async function getPublicPortfolioData(userId: string) {
 export async function getPublicPortfolioHistoryData(
   userId: string,
   range: string,
-): Promise<{ ts: number; value: number }[]> {
+): Promise<{ ts: number; value: number; cost: number }[]> {
   if (!(await checkPublic(userId))) return [];
   return portfolioService.getPortfolioHistory(userId, range);
 }

@@ -279,7 +279,10 @@ function SettingsPage() {
           <ConnectedApps />
 
           <SectionCard title="Your data">
-            <SettingRow label="Download" description="Your purchases as a CSV file">
+            <SettingRow
+              label="Download"
+              description="Every purchase, sale, deposit and withdrawal, as a CSV file"
+            >
               <Link
                 to="/transactions"
                 className="text-sm font-medium text-text-strong underline underline-offset-4"

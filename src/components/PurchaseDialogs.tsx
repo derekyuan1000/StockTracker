@@ -26,6 +26,7 @@ import {
   correctTransaction,
   getCashFlows,
   getHoldingCost,
+  getPriceForDate,
   removeHolding,
   removeTransaction,
 } from "@/fns/holdings";
@@ -162,9 +163,17 @@ function EditForm({ target, onClose }: { target: EditableTrade; onClose: () => v
   const busy = useRef(false);
 
   const u = parseFloat(units);
+  const moved = date !== target.date && !!date && date <= today();
+  const { data: day } = useQuery({
+    queryKey: ["price-for-date", target.ticker, date],
+    queryFn: () => getPriceForDate({ data: { ticker: target.ticker, date } }),
+    enabled: moved,
+    staleTime: 60_000,
+  });
   // An untouched price keeps all its decimals.
   const newPrice = price === shownPrice ? target.price : parseFloat(price);
-  const rate = target.amountGBP / (target.units * target.price);
+  // A new date is saved at that day's exchange rate, so show that one.
+  const rate = moved ? (day?.rate ?? 0) : target.amountGBP / (target.units * target.price);
   const total = u * newPrice * rate;
   const more = total > 0 ? total - target.amountGBP : 0;
   const { moveCash, control } = useCashFix(
@@ -408,9 +417,12 @@ function RemoveBody({
       <AlertDialogHeader>
         <AlertDialogTitle>Remove {target.name}?</AlertDialogTitle>
         <AlertDialogDescription className="leading-relaxed text-text-muted">
-          Use this for something added by mistake. All {fmtUnits(target.units)} units go, and so do
-          their purchases in Transactions, unless you&rsquo;ve sold part of them. If you sold it,
-          record a sale instead.
+          Use this for something added by mistake. If you sold it, record a sale instead. All{" "}
+          {fmtUnits(target.units)} units go, and so do their purchases in Transactions.
+          {data?.partSold && " The shares you\u2019ve already sold stay there, with their sales."}
+          {data &&
+            !data.linked &&
+            " Some lines for it may stay, because they don\u2019t match what you hold."}
         </AlertDialogDescription>
       </AlertDialogHeader>
       {control}

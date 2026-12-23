@@ -6,6 +6,7 @@ import { fetchCloseOn, fetchFundamentals, fetchQuote, fetchYearStart } from "@/s
 import type { HistoryRange } from "@/server/market/types";
 import { compute, type Holding } from "@stocktracker/shared";
 import { costInPounds, priceAt, pricesInPounds, startOf } from "./series";
+import { ownedOverTime, unitsLeft } from "./timeline";
 
 // ─── Cash and realised gain ──────────────────────────────────────────────────
 
@@ -179,42 +180,60 @@ export async function getPortfolio(userId: string) {
 
 // ─── getPortfolioHistory ─────────────────────────────────────────────────────
 
-/** What the current holdings were worth over a range, counting each purchase from its own date. */
+const DAY = 86_400_000;
+const RANGE_DAYS: Record<string, number> = { "1D": 4, "5D": 10, "15D": 25, "1M": 40, "6M": 200 };
+const startOfRange = (range: string) =>
+  range === "All" || range === "5Y" ? 0 : Date.now() - (RANGE_DAYS[range] ?? 380) * DAY;
+
+/**
+ * What the shares owned on each day were worth and had cost, including ones sold since. Leaves
+ * out cash.
+ */
 export async function getPortfolioHistory(userId: string, range: string) {
   const { held } = await loadPortfolio(userId);
   if (!held.length) return [];
+  const owned = await ownedOverTime(userId, held, startOfRange(range));
 
   const series = await Promise.all(
-    held.map(async (h) => {
+    owned.map(async (h) => {
       const [points, quote, rate] = await Promise.all([
         pricesInPounds(h.ticker, h.currency, range as HistoryRange),
         fetchQuote(h.ticker).catch(() => null),
         findFxRate(h.currency),
       ]);
       const now = quote && rate ? quote.lastPrice * rate : (points.at(-1)?.close ?? 0);
+      const units = held.find((x) => x.ticker === h.ticker)?.units ?? 0;
       return {
         // Without a past, a flat line is better than appearing out of nowhere at the end.
         points: points.length ? points : now ? [{ ts: 0, close: now }] : [],
         now,
-        asOf: quote ? Date.parse(quote.marketTime) : 0,
-        units: h.units,
-        lots: h.lots.map((l) => ({ at: startOf(l.dateBought), units: l.units })),
+        asOf: quote && units ? Date.parse(quote.marketTime) : 0,
+        units,
+        purchases: await Promise.all(
+          h.purchases.map(async (p) => ({ ...p, unitCost: (await p.costGBP()) / p.units })),
+        ),
       };
     }),
   );
   const live = series.filter((s) => s.points.length > 0);
-  if (!live.length) return [];
+  if (!live.some((s) => s.units)) return [];
 
-  const first = Math.min(...live.flatMap((s) => s.lots.map((l) => l.at)));
+  const first = Math.min(...live.flatMap((s) => s.purchases.map((p) => p.at)));
   const times = [...new Set(live.flatMap((s) => s.points.map((p) => p.ts)))]
     .filter((ts) => ts >= first)
     .sort((a, b) => a - b);
 
+  const costOn = (ts: number) =>
+    live.reduce(
+      (sum, s) => sum + s.purchases.reduce((n, p) => n + unitsLeft(p, ts) * p.unitCost, 0),
+      0,
+    );
   const history = times.map((ts) => ({
     ts,
+    cost: costOn(ts),
     value: live.reduce((sum, s) => {
-      const units = s.lots.reduce((n, l) => (l.at <= ts ? n + l.units : n), 0);
-      return units ? sum + units * priceAt(s.points, ts) : sum;
+      const units = s.purchases.reduce((n, p) => n + unitsLeft(p, ts), 0);
+      return units > 1e-9 ? sum + units * priceAt(s.points, ts) : sum;
     }, 0),
   }));
 
@@ -223,7 +242,7 @@ export async function getPortfolioHistory(userId: string, range: string) {
   const ts = Math.max(...live.map((s) => s.asOf), history.at(-1)?.ts ?? 0);
   if (value > 0) {
     if (history.at(-1)?.ts === ts) history.pop();
-    history.push({ ts, value });
+    history.push({ ts, value, cost: costOn(Date.now()) });
   }
   return history;
 }
@@ -326,34 +345,43 @@ export async function getPortfolioReturns(userId: string): Promise<PeriodReturn[
 
 // ─── getBenchmarkHistory ─────────────────────────────────────────────────────
 
-/** What the same money would be worth if it had gone into an index on the same days. */
+/**
+ * What the same money would be worth if it had gone into an index on the same days. Selling half
+ * of a purchase takes out half of what it would have bought in the index.
+ */
 export async function getBenchmarkHistory(userId: string, ticker: string, range: string) {
   const { held } = await loadPortfolio(userId);
   if (!held.length) return [];
   const index = await fetchQuote(ticker).catch(() => null);
   if (!index) return [];
+  const since = startOfRange(range);
+  const owned = await ownedOverTime(userId, held, since);
+  const purchases = owned
+    .flatMap((o) => o.purchases)
+    .filter((p) => unitsLeft(p, Math.max(since, p.at)) > 1e-9 || unitsLeft(p, Date.now()) > 1e-9);
 
   const [points, bought] = await Promise.all([
     pricesInPounds(ticker, index.currency, range as HistoryRange),
     Promise.all(
-      held.flatMap((h) =>
-        h.lots.map(async (l) => {
-          const [cost, close, rate] = await Promise.all([
-            costInPounds(l, h.currency),
-            fetchCloseOn(ticker, l.dateBought).catch(() => null),
-            fxRateOn(index.currency, l.dateBought),
-          ]);
-          return { at: startOf(l.dateBought), units: close && rate ? cost / (close * rate) : 0 };
-        }),
-      ),
+      purchases.map(async (p) => {
+        const date = new Date(p.at).toISOString().slice(0, 10);
+        const [cost, close, rate] = await Promise.all([
+          p.costGBP(),
+          fetchCloseOn(ticker, date).catch(() => null),
+          fxRateOn(index.currency, date),
+        ]);
+        return { p, perUnit: close && rate ? cost / (close * rate) / p.units : 0 };
+      }),
     ),
   ]);
-  const first = Math.min(...bought.map((l) => l.at));
+  const first = Math.min(...bought.map(({ p }) => p.at));
   return points
-    .filter((p) => p.ts >= first)
-    .map((p) => ({
-      ts: p.ts,
-      value: +(bought.reduce((n, l) => (l.at <= p.ts ? n + l.units : n), 0) * p.close).toFixed(2),
+    .filter((x) => x.ts >= first)
+    .map((x) => ({
+      ts: x.ts,
+      value: +(
+        bought.reduce((n, { p, perUnit }) => n + unitsLeft(p, x.ts) * perUnit, 0) * x.close
+      ).toFixed(2),
     }));
 }
 
