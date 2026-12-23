@@ -1,10 +1,23 @@
-import { QueryClient, dehydrate, hydrate } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, dehydrate, hydrate } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { DashboardSkeleton } from "./components/Skeletons";
 
 export const getRouter = () => {
-  const queryClient = new QueryClient();
+  // A session can run out while someone is using the site. Ask them to sign in, then bring them back.
+  const onError = (error: Error) => {
+    if (typeof window === "undefined" || !/unauthorized/i.test(error.message)) return;
+    queryClient.removeQueries({ queryKey: ["session"] });
+    void router.invalidate();
+  };
+  const queryClient: QueryClient = new QueryClient({
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
+    defaultOptions: {
+      // Trying again can't help someone who has been signed out.
+      queries: { retry: (n, error) => n < 2 && !/unauthorized/i.test(error.message) },
+    },
+  });
 
   const router = createRouter({
     routeTree,

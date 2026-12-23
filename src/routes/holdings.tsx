@@ -1,9 +1,8 @@
 import { CHART_TICK } from "@/lib/chart-theme";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useState, useEffect } from "react";
 import { Plus } from "lucide-react";
-import { toast } from "sonner";
 import {
   Bar,
   BarChart,
@@ -17,6 +16,8 @@ import {
   YAxis,
   ZAxis,
 } from "recharts";
+import { ScrollHint } from "@/components/ScrollHint";
+import { UnpricedNote } from "@/components/UnpricedNote";
 import { AppShell } from "@/components/AppShell";
 import {
   AddHoldingDialog,
@@ -26,8 +27,17 @@ import {
 } from "@/components/HoldingDialogs";
 import { RemoveHoldingDialog } from "@/components/PurchaseDialogs";
 import { getPortfolio } from "@/fns/holdings";
-import { compute, type Bucket, type Holding } from "@stocktracker/shared";
-import { dirClass, fmtGBP, fmtGBPSigned, fmtHeld, fmtPct, fmtPrice, fmtUnits } from "@/lib/format";
+import { compute, type Bucket } from "@stocktracker/shared";
+import {
+  dirClass,
+  fmtGBP,
+  fmtGBPSigned,
+  fmtAxisGBP,
+  fmtHeld,
+  fmtPct,
+  fmtPrice,
+  fmtUnits,
+} from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -100,7 +110,6 @@ function HoldingsPage() {
     queryKey: ["portfolio"],
     queryFn: () => getPortfolio(),
   });
-  const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [tradeTarget, setTradeTarget] = useState<TradeTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TradeTarget | null>(null);
@@ -115,7 +124,8 @@ function HoldingsPage() {
 
   const waterfall = useMemo(
     () =>
-      [...p.rows]
+      p.rows
+        .filter((r) => r.priced)
         .sort((a, b) => b.unrealisedGL - a.unrealisedGL)
         .map((r) => ({ name: r.ticker.replace(".L", ""), gain: +r.unrealisedGL.toFixed(2) })),
     [p.rows],
@@ -124,14 +134,16 @@ function HoldingsPage() {
 
   const scatter = useMemo(
     () =>
-      p.rows.map((r) => ({
-        ticker: r.ticker.replace(".L", ""),
-        name: r.name,
-        sector: r.bucket === "Fund" ? "Fund" : r.sector || "Other",
-        x: r.holdPeriodDays,
-        y: +r.unrealisedPct.toFixed(2),
-        z: +r.marketValueGBP.toFixed(0),
-      })),
+      p.rows
+        .filter((r) => r.priced)
+        .map((r) => ({
+          ticker: r.ticker.replace(".L", ""),
+          name: r.name,
+          sector: r.bucket === "Fund" ? "Fund" : r.sector || "Other",
+          x: r.holdPeriodDays,
+          y: +r.unrealisedPct.toFixed(2),
+          z: +r.marketValueGBP.toFixed(0),
+        })),
     [p.rows],
   );
 
@@ -154,10 +166,10 @@ function HoldingsPage() {
       <Card>
         <div className="flex items-center justify-between gap-3 border-b border-hairline px-6 py-4">
           <span className="eyebrow text-text-muted">
-            {p.rows.length} position{p.rows.length !== 1 ? "s" : ""}
+            {p.rows.length} holding{p.rows.length !== 1 ? "s" : ""}
           </span>
         </div>
-        <div className="overflow-x-auto">
+        <ScrollHint>
           <Table className="min-w-[1040px] [&_td]:px-2.5 [&_th]:px-2.5">
             <TableHeader>
               <TableRow>
@@ -232,7 +244,8 @@ function HoldingsPage() {
               )}
               {groups.map((g) => {
                 if (g.rows.length === 0) return null;
-                const subCost = g.rows.reduce((s, r) => s + r.costGBP, 0);
+                const known = g.rows.filter((r) => r.priced);
+                const subCost = known.reduce((s, r) => s + r.costGBP, 0);
                 const subVal = g.rows.reduce((s, r) => s + r.marketValueGBP, 0);
                 const subGain = subVal - subCost;
                 const isFund = g.bucket === "Fund";
@@ -252,7 +265,7 @@ function HoldingsPage() {
                         colSpan={12}
                         className={`!px-4 py-2 sm:!px-6 font-mono text-[13px] font-semibold ${bucketText}`}
                       >
-                        {isFund ? g.bucket : "Stocks"}
+                        {isFund ? "Funds" : "Stocks"}
                       </TableCell>
                     </TableRow>
                     {g.rows.map((r) => (
@@ -267,12 +280,14 @@ function HoldingsPage() {
                             {r.name}
                           </Link>
                           <div className="text-[13px] text-text-muted">{r.ticker}</div>
-                          <div className="num mt-0.5 whitespace-nowrap text-[13px] text-text-body sm:hidden">
-                            {fmtGBP(r.marketValueGBP)}{" "}
-                            <span className={dirClass(r.unrealisedPct)}>
-                              {fmtPct(r.unrealisedPct, 1)}
-                            </span>
-                          </div>
+                          {r.priced && (
+                            <div className="num mt-0.5 whitespace-nowrap text-[13px] text-text-body lg:hidden">
+                              {fmtGBP(r.marketValueGBP)}{" "}
+                              <span className={dirClass(r.unrealisedPct)}>
+                                {fmtPct(r.unrealisedPct, 1)}
+                              </span>
+                            </div>
+                          )}
                         </TableCell>
                         <TableNumericCell className="whitespace-nowrap text-text-body">
                           {fmtUnits(r.units)}
@@ -287,17 +302,17 @@ function HoldingsPage() {
                           {r.lastPrice > 0 ? fmtPrice(r.lastPrice, r.currency) : "—"}
                         </TableNumericCell>
                         <TableNumericCell className="whitespace-nowrap font-medium text-text-strong">
-                          {fmtGBP(r.marketValueGBP)}
+                          {r.priced ? fmtGBP(r.marketValueGBP) : "—"}
                         </TableNumericCell>
                         <TableNumericCell
                           className={`whitespace-nowrap border-l border-[var(--hairline)] ${dirClass(r.unrealisedGL)}`}
                         >
-                          {fmtGBPSigned(r.unrealisedGL)}
+                          {r.priced ? fmtGBPSigned(r.unrealisedGL) : "—"}
                         </TableNumericCell>
                         <TableNumericCell
                           className={`whitespace-nowrap ${dirClass(r.unrealisedPct)}`}
                         >
-                          {fmtPct(r.unrealisedPct)}
+                          {r.priced ? fmtPct(r.unrealisedPct) : "—"}
                         </TableNumericCell>
                         <TableNumericCell className="whitespace-nowrap text-text-body">
                           {r.targetP > 0
@@ -345,7 +360,7 @@ function HoldingsPage() {
                         {fmtGBPSigned(subGain)}
                       </TableNumericCell>
                       <TableNumericCell className={`whitespace-nowrap ${dirClass(subGain)}`}>
-                        {fmtPct((subGain / subCost) * 100)}
+                        {subCost > 0 ? fmtPct((subGain / subCost) * 100) : "—"}
                       </TableNumericCell>
                       <TableCell colSpan={4} />
                     </TableRow>
@@ -382,111 +397,117 @@ function HoldingsPage() {
               </TableFooter>
             )}
           </Table>
-        </div>
+        </ScrollHint>
       </Card>
 
-      <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-sm border border-hairline bg-surface p-5">
-          <h3 className="text-sm font-medium text-text-strong">Contribution to unrealised gain</h3>
-          <p className="text-[13px] text-text-muted">
-            Each holding&apos;s £ contribution, sorted by impact.
-          </p>
-          <div className="mt-4 h-[320px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={[...waterfall, { name: "TOTAL", gain: +total.toFixed(2) }]}
-                margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
-              >
-                <XAxis
-                  dataKey="name"
-                  tick={CHART_TICK}
-                  axisLine={{ stroke: "var(--hairline)" }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tickFormatter={(v) => `£${(v / 1000).toFixed(1)}k`}
-                  tick={CHART_TICK}
-                  axisLine={false}
-                  tickLine={false}
-                  width={56}
-                />
-                <Tooltip
-                  contentStyle={{
-                    background: "var(--surface-card)",
-                    border: "1px solid var(--hairline)",
-                    borderRadius: 8,
-                    fontSize: 12,
-                    fontFamily: "Hanken Grotesk",
-                    boxShadow: "0 4px 20px rgba(0,0,0,0.5)",
-                  }}
-                  itemStyle={{ color: "var(--text-body)" }}
-                  labelStyle={{ color: "var(--brand-periwinkle)", fontSize: 11 }}
-                  formatter={(v: number) => [fmtGBPSigned(v), "Gain"]}
-                  cursor={{ fill: "rgba(255,255,255,0.03)" }}
-                />
-                <ReferenceLine y={0} stroke="var(--hairline)" />
-                <Bar dataKey="gain">
-                  {[...waterfall, { name: "TOTAL", gain: total }].map((d) => (
-                    <Cell
-                      key={d.name}
-                      fill={
-                        d.name === "TOTAL"
-                          ? "var(--brand-periwinkle)"
-                          : d.gain >= 0
-                            ? "var(--up)"
-                            : "var(--down)"
-                      }
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+      <UnpricedNote rows={p.unpriced} />
 
-        <div className="rounded-sm border border-hairline bg-surface p-5">
-          <h3 className="text-sm font-medium text-text-strong">Gain % vs hold period</h3>
-          <p className="text-[13px] text-text-muted">
-            Dot size = position value. Do longer holds compound better?
-          </p>
-          <div className="mt-4 h-[320px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart margin={{ top: 10, right: 12, left: 0, bottom: 8 }}>
-                <XAxis
-                  dataKey="x"
-                  type="number"
-                  name="Days"
-                  tickFormatter={(v) => `${v}d`}
-                  tick={CHART_TICK}
-                  axisLine={{ stroke: "var(--hairline)" }}
-                  tickLine={false}
-                />
-                <YAxis
-                  dataKey="y"
-                  type="number"
-                  name="Gain %"
-                  tickFormatter={(v) => `${v}%`}
-                  tick={CHART_TICK}
-                  axisLine={false}
-                  tickLine={false}
-                  width={48}
-                />
-                <ZAxis dataKey="z" range={[80, 600]} />
-                <ReferenceLine y={0} stroke="var(--hairline)" />
-                <Tooltip
-                  content={ScatterTooltip}
-                  cursor={{ strokeDasharray: "3 3", stroke: "var(--brand-periwinkle)" }}
-                />
-                <Scatter data={scatter}>
-                  {scatter.map((s) => (
-                    <Cell key={s.ticker} fill={s.y >= 0 ? "var(--up)" : "var(--down)"} />
-                  ))}
-                </Scatter>
-              </ScatterChart>
-            </ResponsiveContainer>
+      {scatter.length > 0 && (
+        <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-sm border border-hairline bg-surface p-5">
+            <h3 className="text-sm font-medium text-text-strong">
+              Contribution to unrealised gain
+            </h3>
+            <p className="text-[13px] text-text-muted">
+              Each holding&apos;s £ contribution, sorted by impact.
+            </p>
+            <div className="mt-4 h-[320px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={[...waterfall, { name: "TOTAL", gain: +total.toFixed(2) }]}
+                  margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                >
+                  <XAxis
+                    dataKey="name"
+                    tick={CHART_TICK}
+                    axisLine={{ stroke: "var(--hairline)" }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={fmtAxisGBP}
+                    tick={CHART_TICK}
+                    axisLine={false}
+                    tickLine={false}
+                    width={56}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--surface-card)",
+                      border: "1px solid var(--hairline)",
+                      borderRadius: 8,
+                      fontSize: 12,
+                      fontFamily: "Hanken Grotesk",
+                      boxShadow: "0 4px 20px rgba(0,0,0,0.5)",
+                    }}
+                    itemStyle={{ color: "var(--text-body)" }}
+                    labelStyle={{ color: "var(--brand-periwinkle)", fontSize: 11 }}
+                    formatter={(v: number) => [fmtGBPSigned(v), "Gain"]}
+                    cursor={{ fill: "rgba(255,255,255,0.03)" }}
+                  />
+                  <ReferenceLine y={0} stroke="var(--hairline)" />
+                  <Bar dataKey="gain">
+                    {[...waterfall, { name: "TOTAL", gain: total }].map((d) => (
+                      <Cell
+                        key={d.name}
+                        fill={
+                          d.name === "TOTAL"
+                            ? "var(--brand-periwinkle)"
+                            : d.gain >= 0
+                              ? "var(--up)"
+                              : "var(--down)"
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
-        </div>
-      </section>
+
+          <div className="rounded-sm border border-hairline bg-surface p-5">
+            <h3 className="text-sm font-medium text-text-strong">Gain % vs hold period</h3>
+            <p className="text-[13px] text-text-muted">
+              Dot size = position value. Do longer holds compound better?
+            </p>
+            <div className="mt-4 h-[320px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <ScatterChart margin={{ top: 10, right: 12, left: 0, bottom: 8 }}>
+                  <XAxis
+                    dataKey="x"
+                    type="number"
+                    name="Days"
+                    tickFormatter={(v) => `${v}d`}
+                    tick={CHART_TICK}
+                    axisLine={{ stroke: "var(--hairline)" }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    dataKey="y"
+                    type="number"
+                    name="Gain %"
+                    tickFormatter={(v) => `${v}%`}
+                    tick={CHART_TICK}
+                    axisLine={false}
+                    tickLine={false}
+                    width={48}
+                  />
+                  <ZAxis dataKey="z" range={[80, 600]} />
+                  <ReferenceLine y={0} stroke="var(--hairline)" />
+                  <Tooltip
+                    content={ScatterTooltip}
+                    cursor={{ strokeDasharray: "3 3", stroke: "var(--brand-periwinkle)" }}
+                  />
+                  <Scatter data={scatter}>
+                    {scatter.map((s) => (
+                      <Cell key={s.ticker} fill={s.y >= 0 ? "var(--up)" : "var(--down)"} />
+                    ))}
+                  </Scatter>
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </section>
+      )}
 
       <AddHoldingDialog open={addOpen} onClose={() => setAddOpen(false)} />
       <TradeDialog target={tradeTarget} onClose={() => setTradeTarget(null)} />

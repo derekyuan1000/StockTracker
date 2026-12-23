@@ -12,6 +12,7 @@ import {
   Moon,
   PieChart,
   Receipt,
+  Settings,
   Sun,
   Users,
   Wallet,
@@ -19,6 +20,7 @@ import {
 import { getPortfolio } from "@/fns/holdings";
 import { useLocked, useSignOut } from "@/lib/access";
 import { useTheme } from "./ThemeProvider";
+import { useChooseTheme } from "@/lib/account-theme";
 
 type NavItem = {
   label: string;
@@ -76,12 +78,33 @@ const NAV_ITEMS: NavItem[] = [
     icon: <Wallet className="size-4" />,
     keywords: ["deposits", "withdrawals", "balance"],
   },
+  {
+    label: "Settings",
+    to: "/settings",
+    icon: <Settings className="size-4" />,
+    keywords: ["preferences", "privacy", "public", "claude", "ai apps", "export"],
+  },
 ];
+
+const OPEN_EVENT = "open-command-palette";
+export const openCommandPalette = () => window.dispatchEvent(new Event(OPEN_EVENT));
+
+/** Only matches the starts of words, best first: whole name, then name, then other words for it. */
+function score(value: string, search: string, keywords: string[] = []) {
+  const terms = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = (text: string) => text.toLowerCase().split(/[\s.&-]+/);
+  const name = value.toLowerCase();
+  const all = [...words(value), ...keywords.flatMap(words)];
+  if (!terms.every((t) => name.startsWith(t) || all.some((w) => w.startsWith(t)))) return 0;
+  if (name.startsWith(search.toLowerCase())) return 1;
+  return terms.every((t) => words(value).some((w) => w.startsWith(t))) ? 0.8 : 0.5;
+}
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { resolvedTheme, setTheme } = useTheme();
+  const { resolvedTheme } = useTheme();
+  const chooseTheme = useChooseTheme();
   const { signedOut, isLocked } = useLocked();
   const endSession = useSignOut();
   const { data: portfolio } = useQuery({
@@ -97,12 +120,15 @@ export function CommandPalette() {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
         setOpen((v) => !v);
-      } else if (e.key === "Escape") {
-        setOpen(false);
       }
     }
+    const onOpen = () => setOpen(true);
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_EVENT, onOpen);
+    };
   }, []);
 
   function go(to: string) {
@@ -115,118 +141,110 @@ export function CommandPalette() {
     await endSession();
   }
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-start justify-center bg-black/40 pt-[15vh] backdrop-blur-sm"
-      onClick={() => setOpen(false)}
+    <Command.Dialog
+      open={open}
+      onOpenChange={setOpen}
+      label="Search"
+      filter={score}
+      overlayClassName="fixed inset-0 z-[200] bg-black/40 backdrop-blur-sm"
+      contentClassName="fixed left-1/2 top-[12vh] z-[201] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-lg border border-hairline bg-[var(--surface-card)] shadow-2xl"
     >
-      <Command
-        label="Command palette"
-        className="w-full max-w-lg overflow-hidden rounded-lg border border-hairline bg-[var(--surface-card)] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <Command.Input
-          placeholder="Search pages and your holdings"
-          className="w-full border-b border-hairline bg-transparent px-4 py-3.5 font-mono text-sm text-text-strong placeholder:text-text-muted focus:outline-none"
-          autoFocus
-        />
-        <Command.List className="max-h-80 overflow-y-auto p-2">
-          <Command.Empty className="py-6 text-center font-mono text-xs text-text-muted">
-            No results
-          </Command.Empty>
+      <Command.Input
+        placeholder="Search pages and your holdings"
+        className="w-full border-b border-hairline bg-transparent px-4 py-3.5 font-mono text-sm text-text-strong placeholder:text-text-muted focus:outline-none"
+        autoFocus
+      />
+      <Command.List className="max-h-80 overflow-y-auto p-2">
+        <Command.Empty className="py-6 text-center font-mono text-xs text-text-muted">
+          No results
+        </Command.Empty>
 
+        {!signedOut && holdings.length > 0 && (
           <Command.Group
-            heading={<span className="px-2 font-mono text-xs text-text-muted">Navigation</span>}
+            heading={<span className="px-2 text-xs text-text-muted">Your holdings</span>}
           >
-            {NAV_ITEMS.filter((item) => !isLocked(item.to)).map((item) => (
+            {holdings.map((h) => (
               <Command.Item
-                key={item.to}
-                value={item.label}
-                keywords={item.keywords}
-                onSelect={() => go(item.to)}
-                className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body transition-colors aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"
+                key={h.ticker}
+                value={h.name}
+                keywords={[h.ticker]}
+                onSelect={() => {
+                  setOpen(false);
+                  navigate({ to: "/fundamentals", search: { ticker: h.ticker } });
+                }}
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"
               >
-                <span className="text-text-muted">{item.icon}</span>
-                {item.label}
+                <span className="truncate">{h.name}</span>
+                <span className="text-[13px] text-text-muted">{h.ticker}</span>
               </Command.Item>
             ))}
           </Command.Group>
+        )}
 
-          {!signedOut && holdings.length > 0 && (
-            <Command.Group
-              heading={<span className="px-2 text-xs text-text-muted">Your holdings</span>}
-            >
-              {holdings.map((h) => (
-                <Command.Item
-                  key={h.ticker}
-                  value={h.ticker}
-                  keywords={[h.name]}
-                  onSelect={() => {
-                    setOpen(false);
-                    navigate({ to: "/fundamentals", search: { ticker: h.ticker } });
-                  }}
-                  className="flex cursor-pointer items-center justify-between gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"
-                >
-                  <span className="truncate">{h.name}</span>
-                  <span className="text-[13px] text-text-muted">{h.ticker}</span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-          )}
-
-          <Command.Separator className="my-1 h-px bg-hairline" />
-
-          <Command.Group
-            heading={<span className="px-2 font-mono text-xs text-text-muted">Actions</span>}
-          >
+        <Command.Group
+          heading={<span className="px-2 font-mono text-xs text-text-muted">Pages</span>}
+        >
+          {NAV_ITEMS.filter((item) => !isLocked(item.to)).map((item) => (
             <Command.Item
-              value="toggle theme dark light mode"
-              onSelect={() => {
-                setTheme(resolvedTheme === "dark" ? "light" : "dark");
-                setOpen(false);
-              }}
+              key={item.to}
+              value={item.label}
+              keywords={item.keywords}
+              onSelect={() => go(item.to)}
               className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body transition-colors aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"
             >
-              <span className="text-text-muted">
-                {resolvedTheme === "dark" ? (
-                  <Sun className="size-4" />
-                ) : (
-                  <Moon className="size-4" />
-                )}
-              </span>
-              Toggle theme ({resolvedTheme === "dark" ? "switch to light" : "switch to dark"})
+              <span className="text-text-muted">{item.icon}</span>
+              {item.label}
             </Command.Item>
-            {signedOut ? (
-              <Command.Item
-                value="sign in log in sign up"
-                onSelect={() => go("/login")}
-                className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body transition-colors aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"
-              >
-                <LogIn className="size-4 text-text-muted" />
-                Sign in
-              </Command.Item>
-            ) : (
-              <Command.Item
-                value="sign out log out"
-                onSelect={signOut}
-                className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-[var(--down)] transition-colors aria-selected:bg-[var(--down)]/10"
-              >
-                <LogOut className="size-4" />
-                Sign out
-              </Command.Item>
-            )}
-          </Command.Group>
-        </Command.List>
-        <div className="border-t border-hairline px-4 py-2">
-          <p className="font-mono text-xs text-text-muted">
-            <kbd className="rounded border border-hairline px-1">↑↓</kbd> navigate ·{" "}
-            <kbd className="rounded border border-hairline px-1">↵</kbd> select ·{" "}
-            <kbd className="rounded border border-hairline px-1">Esc</kbd> close
-          </p>
-        </div>
-      </Command>
-    </div>
+          ))}
+        </Command.Group>
+
+        <Command.Separator className="my-1 h-px bg-hairline" />
+
+        <Command.Group
+          heading={<span className="px-2 font-mono text-xs text-text-muted">Actions</span>}
+        >
+          <Command.Item
+            value="toggle theme dark light mode"
+            onSelect={() => {
+              chooseTheme(resolvedTheme === "dark" ? "light" : "dark");
+              setOpen(false);
+            }}
+            className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body transition-colors aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"
+          >
+            <span className="text-text-muted">
+              {resolvedTheme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </span>
+            Toggle theme ({resolvedTheme === "dark" ? "switch to light" : "switch to dark"})
+          </Command.Item>
+          {signedOut ? (
+            <Command.Item
+              value="sign in log in sign up"
+              onSelect={() => go("/login")}
+              className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body transition-colors aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"
+            >
+              <LogIn className="size-4 text-text-muted" />
+              Sign in
+            </Command.Item>
+          ) : (
+            <Command.Item
+              value="sign out log out"
+              onSelect={signOut}
+              className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-[var(--down)] transition-colors aria-selected:bg-[var(--down)]/10"
+            >
+              <LogOut className="size-4" />
+              Sign out
+            </Command.Item>
+          )}
+        </Command.Group>
+      </Command.List>
+      <div className="border-t border-hairline px-4 py-2">
+        <p className="font-mono text-xs text-text-muted">
+          <kbd className="rounded border border-hairline px-1">↑↓</kbd> navigate ·{" "}
+          <kbd className="rounded border border-hairline px-1">↵</kbd> select ·{" "}
+          <kbd className="rounded border border-hairline px-1">Esc</kbd> close
+        </p>
+      </div>
+    </Command.Dialog>
   );
 }

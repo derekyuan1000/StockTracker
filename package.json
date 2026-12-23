@@ -9,16 +9,16 @@
   ],
   "scripts": {
     "postinstall": "node scripts/patch-widget-lib.mjs",
-    "dev": "vite dev --host",
+    "dev": "vite dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
-    "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
     "db:generate": "node --env-file=.dev.vars node_modules/drizzle-kit/bin.cjs generate",
     "db:migrate": "node --env-file=.dev.vars scripts/db-migrate.mjs",
     "db:studio": "node --env-file=.dev.vars node_modules/drizzle-kit/bin.cjs studio",
     "db:reset": "node --env-file=.dev.vars scripts/db-reset.mjs",
+    "db:delete-user": "node --env-file=.dev.vars scripts/delete-user.mjs",
     "db:backfill-names": "node --env-file=.dev.vars scripts/backfill-names.mjs",
     "db:backfill-owner": "node --env-file=.dev.vars scripts/backfill-owner.mjs"
   },
@@ -28,10 +28,10 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
-    "@better-auth/core": "1.6.26",
-    "@better-auth/drizzle-adapter": "^1.6.23",
-    "@better-auth/expo": "^1.0.0",
-    "@better-auth/oauth-provider": "1.6.26",
+    "@better-auth/core": "1.7.31",
+    "@better-auth/drizzle-adapter": "1.7.31",
+    "@better-auth/expo": "1.7.31",
+    "@better-auth/oauth-provider": "1.7.31",
     "@libsql/client": "^0.17.4",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@radix-ui/react-alert-dialog": "^1.1.15",
@@ -44,7 +44,7 @@
     "@tanstack/react-start": "^1.170.1",
     "@tanstack/router-plugin": "^1.170.1",
     "@types/papaparse": "^5.5.2",
-    "better-auth": "~1.6.26",
+    "better-auth": "~1.7.31",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -52,7 +52,7 @@
     "framer-motion": "^12.42.2",
     "jose": "^6.3.1",
     "lucide-react": "^0.575.0",
-    "papaparse": "^5.5.4",
+    "papaparse": "^5.7.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "recharts": "^2.15.4",
@@ -82,6 +82,6 @@
     "prettier": "^3.7.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
-    "vite": "^8.0.16"
+    "vite": "^8.4.5"
   }
 }

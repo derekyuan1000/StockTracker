@@ -85,6 +85,20 @@
       "when": 1797996052106,
       "tag": "0011_app_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798006822445,
+      "tag": "0012_audit_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798010113298,
+      "tag": "0013_oauth_1_7",
+      "breakpoints": true
     }
   ]
 }

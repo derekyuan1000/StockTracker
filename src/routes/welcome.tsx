@@ -9,6 +9,7 @@ import { updateSettings } from "@/fns/settings";
 import type { Theme } from "@/components/ThemeProvider";
 
 export const Route = createFileRoute("/welcome")({
+  head: () => ({ meta: [{ title: "Welcome — StockTracker" }] }),
   component: WelcomePage,
 });
 

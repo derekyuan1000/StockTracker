@@ -1,13 +1,22 @@
 import type { RouteEntry } from "../router";
-import * as holdings from "@/server/services/holdings";
+import * as edits from "@/server/mcp/edits";
 import * as portfolio from "@/server/services/portfolio";
 import {
   AddHoldingSchema,
+  AddLotSchema,
   SaveNotesSchema,
   SellUnitsSchema,
-  AddLotSchema,
   UpdateLotSchema,
 } from "@stocktracker/api-contracts";
+
+// These save exactly as the website does. Anything that can't be done answers with the reason.
+const editor = (userId: string | null): edits.Editor => ({
+  userId: userId!,
+  appName: edits.ON_SITE,
+});
+
+/** `?returnCash=1` also puts the cost back into the cash balance. */
+const returnCash = (query: URLSearchParams) => query.get("returnCash") === "1";
 
 export const holdingsRoutes: RouteEntry[] = [
   {
@@ -15,26 +24,36 @@ export const holdingsRoutes: RouteEntry[] = [
     pattern: "/api/v1/holdings",
     requireAuth: true,
     handler: async ({ request, userId }) => {
-      const body = AddHoldingSchema.parse(await request.json());
-      return holdings.addHolding(userId!, body);
+      const b = AddHoldingSchema.parse(await request.json());
+      return edits.recordTrade(editor(userId), {
+        type: "buy",
+        ticker: b.ticker,
+        units: b.units,
+        date: b.dateBought,
+        price: b.price,
+        useCashBalance: b.deductCash,
+        ownCurrency: true,
+        allowDuplicate: true,
+      });
     },
   },
   {
     method: "DELETE",
     pattern: "/api/v1/holdings/:ticker",
     requireAuth: true,
-    handler: async ({ params, userId }) => {
-      await holdings.deleteHolding(userId!, params.ticker);
-      return { ok: true };
-    },
+    handler: async ({ params, query, userId }) =>
+      edits.removeHolding(editor(userId), {
+        ticker: params.ticker.toUpperCase(),
+        returnToCashBalance: returnCash(query),
+      }),
   },
   {
     method: "PUT",
     pattern: "/api/v1/holdings/:ticker/notes",
     requireAuth: true,
     handler: async ({ request, params, userId }) => {
-      const body = (await request.json()) as { thesis: string; bearCase: string };
-      await portfolio.saveNotes(userId!, { ticker: params.ticker, ...body });
+      const body = SaveNotesSchema.parse({ ...(await request.json()), ticker: params.ticker });
+      await portfolio.saveNotes(userId!, body);
       return { ok: true };
     },
   },
@@ -43,8 +62,14 @@ export const holdingsRoutes: RouteEntry[] = [
     pattern: "/api/v1/holdings/:ticker/sell",
     requireAuth: true,
     handler: async ({ request, params, userId }) => {
-      const body = SellUnitsSchema.parse({ ticker: params.ticker, ...(await request.json()) });
-      return holdings.sellUnits(userId!, body);
+      const b = SellUnitsSchema.parse({ ...(await request.json()), ticker: params.ticker });
+      return edits.recordTrade(editor(userId), {
+        type: "sell",
+        ...b,
+        date: b.date ?? new Date().toISOString().slice(0, 10),
+        ownCurrency: true,
+        allowDuplicate: true,
+      });
     },
   },
   {
@@ -52,9 +77,14 @@ export const holdingsRoutes: RouteEntry[] = [
     pattern: "/api/v1/lots",
     requireAuth: true,
     handler: async ({ request, userId }) => {
-      const body = AddLotSchema.parse(await request.json());
-      await holdings.addLot(userId!, body);
-      return { ok: true };
+      const { deductCash, ...b } = AddLotSchema.parse(await request.json());
+      return edits.recordTrade(editor(userId), {
+        type: "buy",
+        ...b,
+        useCashBalance: deductCash,
+        ownCurrency: true,
+        allowDuplicate: true,
+      });
     },
   },
   {
@@ -62,18 +92,25 @@ export const holdingsRoutes: RouteEntry[] = [
     pattern: "/api/v1/lots/:id",
     requireAuth: true,
     handler: async ({ request, params, userId }) => {
-      const body = UpdateLotSchema.parse({ id: Number(params.id), ...(await request.json()) });
-      await holdings.updateLot(userId!, body);
-      return { ok: true };
+      const b = UpdateLotSchema.parse({ ...(await request.json()), id: Number(params.id) });
+      return edits.correctPurchase(editor(userId), {
+        purchaseId: b.id,
+        units: b.units,
+        price: b.price,
+        date: b.date,
+        adjustCashBalance: b.adjustCash,
+        ownCurrency: true,
+      });
     },
   },
   {
     method: "DELETE",
     pattern: "/api/v1/lots/:id",
     requireAuth: true,
-    handler: async ({ params, userId }) => {
-      await holdings.deleteLot(userId!, Number(params.id));
-      return { ok: true };
-    },
+    handler: async ({ params, query, userId }) =>
+      edits.removePurchase(editor(userId), {
+        purchaseId: Number(params.id),
+        returnToCashBalance: returnCash(query),
+      }),
   },
 ];

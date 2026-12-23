@@ -56,6 +56,12 @@ export function tradeCurrency(t: {
   return inPounds ? "GBP" : "GBp";
 }
 
+/** Today where the person is, as 2026-12-18. */
+export function localToday() {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
 /** 2026-12-18 as 18 Dec 2026. */
 export function fmtDate(iso: string) {
   const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
@@ -78,3 +84,12 @@ export function fmtHeld(days: number) {
 
 /** 30, 1,050 or 12.375: no trailing zeros. */
 export const fmtUnits = (n: number) => n.toLocaleString("en-GB", { maximumFractionDigits: 4 });
+
+/** For chart axes: £450, £1.2k, £250k, £1.5m. */
+export const fmtAxisGBP = (v: number) =>
+  `${v < 0 ? "−" : ""}£${new Intl.NumberFormat("en-GB", {
+    notation: "compact",
+    maximumFractionDigits: Math.abs(v) < 1000 ? 0 : 1,
+  })
+    .format(Math.abs(v))
+    .toLowerCase()}`;

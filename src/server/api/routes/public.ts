@@ -1,5 +1,6 @@
 import type { RouteEntry } from "../router";
 import * as pub from "@/server/services/public";
+import { PublicHistoryRangeSchema } from "@stocktracker/api-contracts";
 import { z } from "zod";
 
 export const publicRoutes: RouteEntry[] = [
@@ -41,7 +42,10 @@ export const publicRoutes: RouteEntry[] = [
     pattern: "/api/v1/public/profiles/:userId/history",
     requireAuth: false,
     handler: async ({ params, query }) =>
-      pub.getPublicPortfolioHistoryData(params.userId, query.get("range") ?? "1Y"),
+      pub.getPublicPortfolioHistoryData(
+        params.userId,
+        PublicHistoryRangeSchema.parse(query.get("range") ?? "1Y"),
+      ),
   },
   {
     method: "GET",

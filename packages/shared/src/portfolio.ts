@@ -15,10 +15,13 @@ export interface Holding {
   currency: string;
   /**
    * Native-currency → GBP conversion factor, stamped server-side from live FX
-   * before `compute()` runs. For "GBp" this is `gbpRate / 100`; for "GBP" it is
-   * 1. Defaults to 1 when absent so legacy GBP-only data is unaffected.
+   * before `compute()` runs. Zero means the rate isn't known.
    */
   fxToGBP?: number;
+  /** What it cost in pounds at the exchange rates of the time. */
+  paidGBP?: number;
+  /** Its value in pounds at the last close, or at the price paid for units bought since. */
+  prevValueGBP?: number;
   lastPrice: number;
   prevClose: number;
   dayLow: number;
@@ -56,7 +59,6 @@ export interface Holding {
   debtToEquity?: number;
   currentRatio?: number;
   roe?: number;
-  roic?: number;
   beta?: number;
   analyst?: { buy: number; hold: number; sell: number; targetHigh: number; targetLow: number };
   thesis?: string;
@@ -68,6 +70,8 @@ export interface Holding {
 export const pToGBP = (p: number) => p / 100;
 
 export interface HoldingComputed extends Holding {
+  /** False when there's no price or exchange rate, so its value isn't known. */
+  priced: boolean;
   marketValueGBP: number;
   costGBP: number;
   unrealisedGL: number;
@@ -104,24 +108,25 @@ export function compute(
   unrealisedPct: number;
   dayChangeGBP: number;
   dayChangePct: number;
+  /** Holdings left out of the totals because their value isn't known. */
+  unpriced: HoldingComputed[];
 } {
   const rows: HoldingComputed[] = holdings.map((h) => {
-    // Native → GBP factor. Folds in the pence (/100) rule for "GBp" and live FX
-    // for foreign currencies; 1:1 for GBP.
     const f = fxFactor(h);
-    const mv = h.lastPrice * h.units * f;
-    const cost = h.avgBuyP * h.units * f;
-    const ugl = mv - cost;
-    const dayChangeGBP = (h.lastPrice - h.prevClose) * h.units * f;
-    const dayChangePct = h.prevClose > 0 ? (h.lastPrice / h.prevClose - 1) * 100 : 0;
+    const priced = h.lastPrice > 0 && f > 0;
+    const value = priced ? h.lastPrice * h.units * f : 0;
+    const cost = h.paidGBP ?? h.avgBuyP * h.units * f;
+    const gain = priced ? value - cost : 0;
+    const before = h.prevValueGBP ?? (h.prevClose || h.lastPrice) * h.units * f;
     return {
       ...h,
-      marketValueGBP: mv,
+      priced,
+      marketValueGBP: value,
       costGBP: cost,
-      unrealisedGL: ugl,
-      unrealisedPct: cost > 0 ? (ugl / cost) * 100 : 0,
-      dayChangeGBP,
-      dayChangePct,
+      unrealisedGL: gain,
+      unrealisedPct: priced && cost > 0 ? (gain / cost) * 100 : 0,
+      dayChangeGBP: priced ? value - before : 0,
+      dayChangePct: priced && h.prevClose > 0 ? (h.lastPrice / h.prevClose - 1) * 100 : 0,
       upsidePct:
         h.targetP > 0 && h.lastPrice > 0 ? ((h.targetP - h.lastPrice) / h.lastPrice) * 100 : 0,
       allocActual: 0,
@@ -129,25 +134,26 @@ export function compute(
       nativeCurrency: h.currency,
     };
   });
-  const marketValue = rows.reduce((s, r) => s + r.marketValueGBP, 0);
-  const totalValue = marketValue + cashGBP;
-  const cost = rows.reduce((s, r) => s + r.costGBP, 0);
-  const ugl = rows.reduce((s, r) => s + r.unrealisedGL, 0);
-  const dayChangeGBP = rows.reduce((s, r) => s + r.dayChangeGBP, 0);
-  const prevTotal =
-    rows.reduce((s, r) => s + r.prevClose * r.units * fxFactor(r), 0) + cashGBP;
-  rows.forEach(
-    (r) => (r.allocActual = marketValue > 0 ? (r.marketValueGBP / marketValue) * 100 : 0),
-  );
+  // Counting an unknown value as nothing would look like losing everything.
+  const known = rows.filter((r) => r.priced);
+  const sum = (pick: (r: HoldingComputed) => number) => known.reduce((s, r) => s + pick(r), 0);
+  const marketValue = sum((r) => r.marketValueGBP);
+  const cost = sum((r) => r.costGBP);
+  const gain = marketValue - cost;
+  const dayChangeGBP = sum((r) => r.dayChangeGBP);
+  const before = marketValue - dayChangeGBP;
+  for (const r of rows)
+    r.allocActual = marketValue > 0 ? (r.marketValueGBP / marketValue) * 100 : 0;
   return {
     rows,
     marketValue,
-    totalValue,
+    totalValue: marketValue + cashGBP,
     cost,
-    unrealisedGL: ugl,
-    unrealisedPct: cost > 0 ? (ugl / cost) * 100 : 0,
+    unrealisedGL: gain,
+    unrealisedPct: cost > 0 ? (gain / cost) * 100 : 0,
     dayChangeGBP,
-    dayChangePct: prevTotal > 0 ? (totalValue / prevTotal - 1) * 100 : 0,
+    dayChangePct: before > 0 ? (dayChangeGBP / before) * 100 : 0,
+    unpriced: rows.filter((r) => !r.priced),
   };
 }
 

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { TrendingUp, Users } from "lucide-react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { AppShell } from "@/components/AppShell";
 import { TradeChip } from "@/components/TradeChip";
 import { fmtDate, fmtGBP, fmtPrice, tradeCurrency } from "@/lib/format";
@@ -9,6 +10,7 @@ import { getPublicFeed, getPublicLeaderboard } from "@/fns/public";
 import type { PublicTrade, LeaderboardEntry } from "@/fns/public";
 
 export const Route = createFileRoute("/community")({
+  head: () => ({ meta: [{ title: "Community — StockTracker" }] }),
   component: CommunityPage,
 });
 
@@ -31,13 +33,15 @@ function FeedRow({ trade }: { trade: PublicTrade }) {
             {trade.units.toLocaleString("en-GB", { maximumFractionDigits: 3 })} units
           </span>
           <span className="whitespace-nowrap">
-            at {fmtPrice(trade.price, tradeCurrency(trade))}
+            at {fmtPrice(trade.price, trade.currency ?? tradeCurrency(trade))}
           </span>
           <span>{fmtGBP(trade.amountGBP)}</span>
         </div>
       </div>
-      <div className="text-right">
-        <span className="block text-sm font-medium text-text-body">{trade.displayName}</span>
+      <div className="max-w-[8rem] text-right sm:max-w-[14rem]">
+        <span className="block truncate text-sm font-medium text-text-body">
+          {trade.displayName}
+        </span>
         <span className="block font-mono text-[13px] tabular-nums text-text-muted">
           {fmtDate(trade.date)}
         </span>
@@ -73,7 +77,7 @@ function LeaderboardRow({ entry, rank }: { entry: LeaderboardEntry; rank: number
       className={`grid ${ROW_COLS} items-center gap-4 border-b border-hairline py-3.5 last:border-0 transition-colors hover:bg-[var(--surface-elevated)]`}
     >
       <span className="text-center font-mono text-sm tabular-nums text-text-muted">{rank}</span>
-      <span className="text-sm font-medium text-text-strong">{entry.displayName}</span>
+      <span className="truncate text-sm font-medium text-text-strong">{entry.displayName}</span>
       <span className="text-right font-mono text-sm tabular-nums text-text-muted">
         {entry.gainGBP < 0 ? "−" : "+"}£
         {Math.abs(Math.round(entry.gainGBP)).toLocaleString("en-GB")}
@@ -92,7 +96,12 @@ function LeaderboardRow({ entry, rank }: { entry: LeaderboardEntry; rank: number
 }
 
 function FeedTab() {
-  const { data: feed = [], isLoading } = useQuery({
+  const {
+    data: feed = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["public-feed"],
     queryFn: () => getPublicFeed({ data: { limit: 50 } }),
     staleTime: 60_000,
@@ -108,6 +117,8 @@ function FeedTab() {
       </div>
     );
   }
+
+  if (isError) return <LoadFailed onRetry={() => void refetch()} />;
 
   if (!feed.length) {
     return (
@@ -133,7 +144,12 @@ function FeedTab() {
 function LeaderboardTab() {
   const [sortKey, setSortKey] = useState<SortKey>("return");
 
-  const { data: leaderboard = [], isLoading } = useQuery({
+  const {
+    data: leaderboard = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["public-leaderboard"],
     queryFn: () => getPublicLeaderboard(),
     staleTime: 60_000,
@@ -156,6 +172,8 @@ function LeaderboardTab() {
       </div>
     );
   }
+
+  if (isError) return <LoadFailed onRetry={() => void refetch()} />;
 
   if (!leaderboard.length) {
     return (
@@ -218,6 +236,7 @@ function CommunityPage() {
             <button
               key={t}
               onClick={() => setTab(t)}
+              aria-pressed={tab === t}
               className={`pb-5 pr-10 transition-colors ${
                 tab === t ? "text-text-strong" : "text-text-muted hover:text-text-body"
               }`}

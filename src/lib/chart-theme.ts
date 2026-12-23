@@ -22,6 +22,7 @@ export const PALETTE = [
 // Names that mean the same thing share a colour.
 const SECTOR_COLORS: Record<string, string> = {
   Fund: "#34566b",
+  Funds: "#34566b",
   ETF: "#5c6f7a",
   MUTUALFUND: "#5c6f7a",
   Bond: "#cdb380",

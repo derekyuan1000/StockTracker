@@ -20,6 +20,7 @@ export function useTheme() {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("light");
+  const [ready, setReady] = useState(false);
   const [resolvedTheme, setResolvedTheme] = useState<"dark" | "light">("light");
 
   useEffect(() => {
@@ -27,9 +28,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     if (stored === "light" || stored === "dark" || stored === "system") {
       setThemeState(stored);
     }
+    setReady(true);
   }, []);
 
   useEffect(() => {
+    // Until the saved choice is read, leave the page as the script in <head> set it.
+    if (!ready) return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     function update() {
       const resolved = theme === "system" ? (mq.matches ? "dark" : "light") : theme;
@@ -41,7 +45,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       mq.addEventListener("change", update);
       return () => mq.removeEventListener("change", update);
     }
-  }, [theme]);
+  }, [theme, ready]);
 
   function setTheme(t: Theme) {
     setThemeState(t);

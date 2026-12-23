@@ -20,10 +20,9 @@ import { ThemeProvider, themeInitScript } from "@/components/ThemeProvider";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { OPEN_PAGES } from "@/lib/access";
 import { getSession } from "@/fns/auth";
 import { getSettings } from "@/fns/settings";
-
-const PUBLIC_PATHS = ["/", "/community", "/login", "/privacy", "/terms"];
 
 function NotFoundComponent() {
   return (
@@ -53,6 +52,14 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
+  const { queryClient } = Route.useRouteContext();
+  const signedOut = /unauthorized/i.test(error instanceof Error ? error.message : "");
+  useEffect(() => {
+    if (signedOut) {
+      queryClient.removeQueries({ queryKey: ["session"] });
+      void router.invalidate();
+    }
+  }, [signedOut, queryClient, router]);
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
   }, [error]);
@@ -93,17 +100,22 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   beforeLoad: async ({ location, context, matches }) => {
     const isPublic =
-      PUBLIC_PATHS.includes(location.pathname) ||
+      OPEN_PAGES.includes(location.pathname) ||
       location.pathname.startsWith("/api") ||
       location.pathname.startsWith("/profiles/");
 
     // Cache session for 60s — avoids a server round-trip on every client navigation
     // while still catching expiry within a reasonable window.
-    const session = await context.queryClient.fetchQuery({
-      queryKey: ["session"],
-      queryFn: () => getSession(),
-      staleTime: 60_000,
-    });
+    const session = await context.queryClient
+      .fetchQuery({ queryKey: ["session"], queryFn: () => getSession(), staleTime: 60_000 })
+      .catch((error) => {
+        // One dropped connection shouldn't take the page away. Use the last answer we had.
+        const last = context.queryClient.getQueryData<Awaited<ReturnType<typeof getSession>>>([
+          "session",
+        ]);
+        if (last) return last;
+        throw error;
+      });
 
     if (!session) {
       // An address that doesn't exist should say so, not ask for a sign-in.
@@ -114,7 +126,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
     // Onboarding gate: redirect new users to /welcome on first login.
     // Cache for 5 min — onboarded flag rarely changes after first login.
-    if (!["/welcome", "/login", "/connect"].includes(location.pathname)) {
+    if (!["/welcome", "/login", "/connect", "/reset-password"].includes(location.pathname)) {
       const settings = await context.queryClient.fetchQuery({
         queryKey: ["settings"],
         queryFn: () => getSettings(),

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { PublicShell } from "@/components/PublicShell";
 
 export const Route = createFileRoute("/terms")({
+  head: () => ({ meta: [{ title: "Terms — StockTracker" }] }),
   component: TermsPage,
 });
 

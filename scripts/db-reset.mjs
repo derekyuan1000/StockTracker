@@ -1,42 +1,17 @@
-const url = `${process.env.TURSO_DATABASE_URL.replace(/^libsql:\/\//, "https://")}/v2/pipeline`;
-const token = process.env.TURSO_AUTH_TOKEN;
+// Deletes every row of everything. Only for a database on your own computer.
+import { createClient } from "@libsql/client";
 
-const res = await fetch(url, {
-  method: "POST",
-  headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-  body: JSON.stringify({
-    requests: [
-      // App data (child tables first)
-      { type: "execute", stmt: { sql: "DELETE FROM cash_flows" } },
-      { type: "execute", stmt: { sql: "DELETE FROM trades" } },
-      { type: "execute", stmt: { sql: "DELETE FROM research_picks" } },
-      { type: "execute", stmt: { sql: "DELETE FROM lots" } },
-      { type: "execute", stmt: { sql: "DELETE FROM holdings" } },
-      { type: "execute", stmt: { sql: "DELETE FROM portfolio_meta" } },
-      { type: "execute", stmt: { sql: "DELETE FROM quote_cache" } },
-      { type: "execute", stmt: { sql: "DELETE FROM user_settings" } },
-      // Auth tables (session/account cascade from user, but delete explicitly)
-      { type: "execute", stmt: { sql: "DELETE FROM verification" } },
-      { type: "execute", stmt: { sql: "DELETE FROM session" } },
-      { type: "execute", stmt: { sql: "DELETE FROM account" } },
-      { type: "execute", stmt: { sql: "DELETE FROM user" } },
-      { type: "close" },
-    ],
-  }),
-});
-
-const data = await res.json();
-const counts = data.results
-  .slice(0, 12)
-  .map((r) => r.response?.result?.affected_row_count ?? 0);
-
-const labels = [
-  "cash_flows", "trades", "research_picks", "lots", "holdings",
-  "portfolio_meta", "quote_cache", "user_settings",
-  "verification", "session", "account", "user",
-];
-
-for (let i = 0; i < labels.length; i++) {
-  if (counts[i] > 0) console.log(`Deleted ${counts[i]} row(s) from ${labels[i]}`);
+const url = process.env.TURSO_DATABASE_URL ?? "";
+if (!process.argv.includes("--yes")) {
+  console.error(
+    `This deletes everything in ${url}. Run it again with --yes if that's what you want.`,
+  );
+  process.exit(1);
 }
-console.log("Reset complete.");
+const db = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+const { rows } = await db.execute(
+  "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '__drizzle_migrations'",
+);
+await db.migrate(rows.map(({ name }) => `DELETE FROM "${name}"`));
+console.log(`Emptied ${rows.length} tables.`);
+db.close();

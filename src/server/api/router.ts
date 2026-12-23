@@ -1,5 +1,6 @@
 import { auth } from "@/server/auth";
 import { ZodError } from "zod";
+import { EditError } from "@/server/mcp/edits";
 
 export type RouteContext = {
   request: Request;
@@ -11,7 +12,8 @@ export type RouteContext = {
 export type RouteEntry = {
   method: string;
   pattern: string; // e.g. "/api/v1/portfolio" or "/api/v1/holdings/:ticker"
-  requireAuth: boolean;
+  /** "cron" is for the scheduled jobs, which carry CRON_SECRET instead of a session. */
+  requireAuth: boolean | "cron";
   handler: (ctx: RouteContext) => Promise<unknown>;
 };
 
@@ -63,18 +65,14 @@ export async function handleV1(request: Request): Promise<Response> {
     if (params === null) continue;
 
     let userId: string | null = null;
-    if (route.requireAuth) {
+    if (route.requireAuth === "cron") {
+      const secret = process.env.CRON_SECRET;
+      if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`)
+        return err(401, "UNAUTHORIZED", "Authentication required");
+    } else if (route.requireAuth) {
       const session = await auth.api.getSession({ headers: request.headers }).catch(() => null);
-      if (!session?.user) {
-        // Also check CRON_SECRET for cron endpoints
-        const cronSecret = process.env.CRON_SECRET;
-        const authHeader = request.headers.get("authorization");
-        if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
-          return err(401, "UNAUTHORIZED", "Authentication required");
-        }
-      } else {
-        userId = session.user.id;
-      }
+      if (!session?.user) return err(401, "UNAUTHORIZED", "Authentication required");
+      userId = session.user.id;
     }
 
     try {
@@ -87,8 +85,10 @@ export async function handleV1(request: Request): Promise<Response> {
       return ok(result);
     } catch (e) {
       if (e instanceof ZodError) {
-        return err(400, "VALIDATION_ERROR", e.errors.map((x) => x.message).join("; "));
+        return err(400, "VALIDATION_ERROR", e.issues.map((x) => x.message).join("; "));
       }
+      if (e instanceof SyntaxError) return err(400, "BAD_JSON", "The request isn't valid JSON");
+      if (e instanceof EditError) return err(422, "NOT_SAVED", e.message);
       const message = e instanceof Error ? e.message : "Internal server error";
       if (message === "Unauthorized") return err(401, "UNAUTHORIZED", "Authentication required");
       console.error("[API v1]", method, pathname, e);

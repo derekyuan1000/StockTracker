@@ -15,13 +15,16 @@ export async function getInsights(
 ): Promise<{ narrative: string; model: string; cached: boolean }> {
   const day = todayStr();
 
-  if (!forceRefresh) {
+  {
     const [cached] = await db
       .select()
       .from(aiInsights)
       .where(and(eq(aiInsights.userId, userId), eq(aiInsights.day, day)))
       .limit(1);
-    if (cached) return { narrative: cached.narrative, model: cached.model, cached: true };
+    // Each new one costs money, so asking again only works after an hour.
+    const recent = cached && Date.now() - cached.createdAt.getTime() < 3_600_000;
+    if (cached && (!forceRefresh || recent))
+      return { narrative: cached.narrative, model: cached.model, cached: true };
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;

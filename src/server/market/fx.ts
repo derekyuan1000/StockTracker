@@ -1,47 +1,73 @@
-import { fetchQuote } from "./yahoo";
+import { fetchCloseOn, fetchHistory, fetchQuote } from "./yahoo";
+import type { HistoryRange } from "./types";
 
-// In-memory FX cache. FX moves far slower than equity quotes, so a 15-minute TTL
-// keeps upstream calls minimal while staying fresh enough for portfolio valuation.
+// FX moves far slower than share prices, so a 15-minute memory keeps calls down.
 const FX_TTL_MS = 15 * 60_000;
 const cache = new Map<string, { rate: number; at: number }>();
 
-/**
- * Resolve a single native-currency → GBP conversion factor.
- *
- * - "GBP" is 1:1; "GBp" (pence) is a fixed /100.
- * - Other ISO codes use Yahoo's `<CCY>GBP=X` pair, whose price is GBP per 1 unit
- *   of the base currency — exactly the native→GBP factor we need.
- * - On failure we prefer a stale cached rate, then fall back to 1 (no-op) so a
- *   missing rate never zeroes out a holding's value.
- */
-export async function getFxRate(code: string): Promise<number> {
-  if (code === "GBP") return 1;
-  if (code === "GBp") return 1 / 100;
+/** Currencies that some exchanges quote in hundredths, such as London in pence. */
+const HUNDREDTHS: Record<string, string> = { GBp: "GBP", GBX: "GBP", ZAc: "ZAR", ILA: "ILS" };
 
-  const hit = cache.get(code);
-  if (hit && Date.now() - hit.at < FX_TTL_MS) return hit.rate;
+/** The currency itself, without the pence. */
+export const wholeCurrency = (code: string) => HUNDREDTHS[code] ?? code;
 
+const scaled = (code: string) => {
+  const whole = HUNDREDTHS[code];
+  return whole ? { whole, scale: 1 / 100 } : { whole: code, scale: 1 };
+};
+
+/** Pounds per unit of a currency, or null when it isn't known. Never guesses. */
+export async function findFxRate(code: string): Promise<number | null> {
+  const { whole, scale } = scaled(code);
+  if (whole === "GBP") return scale;
+  const hit = cache.get(whole);
+  if (hit && Date.now() - hit.at < FX_TTL_MS) return hit.rate * scale;
   try {
-    const q = await fetchQuote(`${code}GBP=X`);
-    if (q.lastPrice > 0) {
-      cache.set(code, { rate: q.lastPrice, at: Date.now() });
-      return q.lastPrice;
-    }
+    const { lastPrice } = await fetchQuote(`${whole}GBP=X`);
+    cache.set(whole, { rate: lastPrice, at: Date.now() });
+    return lastPrice * scale;
   } catch {
-    // fall through to stale/neutral handling below
+    return hit ? hit.rate * scale : null;
   }
-  if (hit) return hit.rate; // stale is better than a mispricing 1:1
-  return 1;
 }
 
-/**
- * Resolve native-currency → GBP factors for a set of ISO codes in one pass.
- * De-duplicates and fetches concurrently.
- */
+/** Pounds per unit of each currency. Zero means it isn't known. */
 export async function getFxRates(codes: string[]): Promise<Record<string, number>> {
-  const unique = Array.from(new Set(codes));
   const entries = await Promise.all(
-    unique.map(async (code) => [code, await getFxRate(code)] as const),
+    [...new Set(codes)].map(async (code) => [code, (await findFxRate(code)) ?? 0] as const),
   );
   return Object.fromEntries(entries);
+}
+
+/** The rate on a past day. Falls back to today's, then to null. */
+export async function fxRateOn(code: string, date: string): Promise<number | null> {
+  const { whole, scale } = scaled(code);
+  if (whole === "GBP") return scale;
+  const then = await fetchCloseOn(`${whole}GBP=X`, date).catch(() => null);
+  return then ? then * scale : findFxRate(code);
+}
+
+/** Turns a price at a moment into pounds, using the rate from around then. */
+export async function fxOverTime(
+  code: string,
+  range: HistoryRange,
+): Promise<((ts: number) => number) | null> {
+  const { whole, scale } = scaled(code);
+  if (whole === "GBP") return () => scale;
+  const [now, bars] = await Promise.all([
+    findFxRate(code),
+    fetchHistory(`${whole}GBP=X`, range).catch(() => []),
+  ]);
+  if (now == null) return null;
+  if (bars.length < 2) return () => now;
+  return (ts) => {
+    let lo = 0;
+    let hi = bars.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (bars[mid].ts <= ts) lo = mid;
+      else hi = mid - 1;
+    }
+    return bars[lo].close * scale;
+  };
 }

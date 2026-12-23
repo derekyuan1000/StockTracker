@@ -2,15 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import {
-  addHolding,
-  addLot,
-  getCashFlows,
-  getPriceForDate,
-  searchTicker,
-  sellUnits,
-} from "@/fns/holdings";
-import { fmtGBP, fmtPrice, fmtUnits, priceUnit } from "@/lib/format";
+import { getCashFlows, getPriceForDate, recordTrade, searchTicker } from "@/fns/holdings";
+import { fmtGBP, fmtPrice, fmtUnits, localToday, priceUnit } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -22,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = localToday;
 
 /** Everything a trade can change on screen. */
 export function useRefreshPortfolio() {
@@ -36,6 +29,7 @@ export function useRefreshPortfolio() {
       "transactions",
       "trades",
       "cash-flows",
+      "holding-cost",
       "analysis",
     ]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
@@ -83,6 +77,8 @@ export function Field({
   );
 }
 
+/** A stray click outside a form shouldn't throw away what was typed. Cancel and Escape still close it. */
+const stay = (e: Event) => e.preventDefault();
 const inputCls = "border-hairline bg-canvas text-text-strong";
 
 /** Lets a buyer say whether the money came out of the cash tracked here. */
@@ -90,7 +86,8 @@ function useCashChoice(total: number) {
   const { data } = useQuery({ queryKey: ["cash-flows"], queryFn: () => getCashFlows() });
   const cash = data?.cashGBP ?? 0;
   const [choice, setChoice] = useState<boolean | null>(null);
-  const fromCash = choice ?? (cash > 0 && cash >= (total || 0));
+  // Not until the cost is known: ticking it early could take more than there is.
+  const fromCash = choice ?? (total > 0 && cash >= total);
   const control = (
     <label className="flex cursor-pointer items-start gap-2.5 text-[13px] text-text-body">
       <input
@@ -116,7 +113,10 @@ type Errors = Partial<Record<"ticker" | "units" | "date" | "price" | "form", str
 export function AddHoldingDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong">
+      <DialogContent
+        onPointerDownOutside={stay}
+        className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong"
+      >
         <DialogHeader>
           <DialogTitle>Add holding</DialogTitle>
           <DialogDescription>Something you already own, or have just bought.</DialogDescription>
@@ -165,7 +165,7 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
   });
   const settled = !isFetching && symbol === ticker.trim().toUpperCase();
   const known = settled && !!auto?.price;
-  const currency = known ? auto.currency : undefined;
+  const currency = known ? (auto.currency ?? undefined) : undefined;
   const price = ownPrice ?? (known ? auto.price.toFixed(2) : "");
   const total = parseFloat(units) * parseFloat(price) * (auto?.rate ?? 0);
   const { fromCash, control } = useCashChoice(total);
@@ -203,7 +203,8 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
     const p = parseFloat(price);
     const next: Errors = {};
     if (!ticker.trim()) next.ticker = "Choose a company or fund.";
-    else if (settled && canPrice && auto && !auto.price && ownPrice === null)
+    else if (!settled && ownPrice === null) next.price = "Still looking up the price. One moment.";
+    else if (ownPrice === null && !known)
       next.ticker =
         "There's no price for this on that date. Pick it from the list, or type the price yourself.";
     if (!(u > 0)) next.units = "Enter how many you own.";
@@ -216,20 +217,19 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
     busy.current = true;
     setSaving(true);
     try {
-      const symbolNow = ticker.trim().toUpperCase();
-      await addHolding({
+      const { problem, note } = await recordTrade({
         data: {
-          ticker: symbolNow,
+          type: "buy",
+          ticker: ticker.trim().toUpperCase(),
           units: u,
-          dateBought: date,
+          date,
           ...(ownPrice !== null ? { price: p } : {}),
-          bucket: symbolNow.startsWith("0P") ? "Fund" : "Stock",
-          allocTarget: 0,
-          deductCash: fromCash,
+          useCashBalance: fromCash,
         },
       });
+      if (problem) return setErrors({ form: problem });
       refresh();
-      toast.success(`${name || symbolNow} added`);
+      toast.success(`${name || ticker.trim().toUpperCase()} added`, { description: note });
       onClose();
     } catch {
       setErrors({ form: "That didn't save. Please try again." });
@@ -343,10 +343,7 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
                   {oddPrice && (
                     <span className="mb-1.5 block text-[var(--down)]">
                       That&rsquo;s a long way from the closing price. This box is in{" "}
-                      {{ GBp: "pence", GBP: "pounds", USD: "dollars", EUR: "euros" }[
-                        currency ?? "GBp"
-                      ] ?? currency}
-                      .
+                      {currency === "GBp" ? "pence" : currency === "GBP" ? "pounds" : currency}.
                     </span>
                   )}
                   <button
@@ -355,7 +352,7 @@ function AddHoldingForm({ onClose }: { onClose: () => void }) {
                     className="inline-flex items-center gap-1.5 text-text-strong underline underline-offset-4"
                   >
                     <RotateCcw className="size-3" />
-                    Use the closing price, {fmtPrice(auto.price, auto.currency)}
+                    Use the closing price, {fmtPrice(auto.price, currency)}
                   </button>
                 </>
               ) : undefined
@@ -430,7 +427,10 @@ export function TradeDialog({
 }) {
   return (
     <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong">
+      <DialogContent
+        onPointerDownOutside={stay}
+        className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong"
+      >
         {target && (
           <>
             <DialogHeader>
@@ -459,7 +459,7 @@ function TradeForm({ target, onClose }: { target: TradeTarget; onClose: () => vo
 
   const u = parseFloat(units);
   const p = parseFloat(price);
-  const rate = target.fxToGBP ?? (target.currency === "GBp" ? 1 / 100 : 1);
+  const rate = target.fxToGBP ?? 0;
   const total = u * p * rate;
   const buying = mode === "buy";
   const { fromCash, control } = useCashChoice(total);
@@ -479,12 +479,21 @@ function TradeForm({ target, onClose }: { target: TradeTarget; onClose: () => vo
     busy.current = true;
     setSaving(true);
     try {
-      const data = { ticker: target.ticker, units: u, price: p, date };
-      if (buying) await addLot({ data: { ...data, deductCash: fromCash } });
-      else await sellUnits({ data });
+      const { problem, amountGBP, note } = await recordTrade({
+        data: {
+          type: mode,
+          ticker: target.ticker,
+          units: u,
+          price: p,
+          date,
+          useCashBalance: buying ? fromCash : true,
+        },
+      });
+      if (problem) return setErrors({ form: problem });
       refresh();
       toast.success(
-        `${buying ? "Bought" : "Sold"} ${fmtUnits(u)} ${target.name} for ${fmtGBP(total)}`,
+        `${buying ? "Bought" : "Sold"} ${fmtUnits(u)} ${target.name} for ${fmtGBP(amountGBP ?? total)}`,
+        { description: note },
       );
       onClose();
     } catch {

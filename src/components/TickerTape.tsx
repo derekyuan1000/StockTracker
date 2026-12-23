@@ -33,27 +33,20 @@ function TickerCell({ item, onDark }: { item: TickerItem; onDark: boolean }) {
   );
 }
 
-const FALLBACK: TickerItem[] = [
-  { ticker: "AAPL", name: "Apple", last: 0, changePct: 0 },
-  { ticker: "MSFT", name: "Microsoft", last: 0, changePct: 0 },
-  { ticker: "NVDA", name: "NVIDIA", last: 0, changePct: 0 },
-  { ticker: "^GSPC", name: "S&P 500", last: 0, changePct: 0 },
-  { ticker: "^FTSE", name: "FTSE 100", last: 0, changePct: 0 },
-];
-
 export function TickerTape({ onDark = false }: { onDark?: boolean }) {
-  const { data = FALLBACK, isLoading } = useQuery({
+  const { data: items = [], isLoading } = useQuery({
     queryKey: ["public-ticker"],
     queryFn: () => getPublicTicker(),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });
 
-  const items = data.length ? data : FALLBACK;
-
   return (
     <div
-      className={`w-full overflow-hidden py-1.5 ${
+      aria-label="Market prices"
+      role="group"
+      // Always one line tall, so the page doesn't move when prices arrive.
+      className={`h-[29px] w-full overflow-hidden py-1.5 ${
         onDark ? "border-b border-white/10" : "border-b border-hairline"
       }`}
     >
@@ -69,14 +62,18 @@ export function TickerTape({ onDark = false }: { onDark?: boolean }) {
         </div>
       ) : (
         <div
-          className="flex w-max"
+          className="ticker-strip flex w-max"
           style={{
             animation: "ticker-scroll var(--ticker-speed, 25s) linear infinite",
             willChange: "transform",
           }}
         >
-          {[...items, ...items, ...items].map((item, i) => (
-            <TickerCell key={`${item.ticker}-${i}`} item={item} onDark={onDark} />
+          {[0, 1, 2].map((copy) => (
+            <div key={copy} className="flex" aria-hidden={copy > 0}>
+              {items.map((item) => (
+                <TickerCell key={item.ticker} item={item} onDark={onDark} />
+              ))}
+            </div>
           ))}
         </div>
       )}

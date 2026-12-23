@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PublicShell } from "@/components/PublicShell";
 
 export const Route = createFileRoute("/privacy")({
+  head: () => ({ meta: [{ title: "Privacy — StockTracker" }] }),
   component: PrivacyPage,
 });
 
@@ -56,7 +57,8 @@ function PrivacyPage() {
           <p>
             <strong className="font-medium text-[var(--text-strong)]">Session data.</strong> We use
             session cookies to keep you signed in. These are managed by Better Auth and are required
-            for authentication to work.
+            for authentication to work. Each sign-in is saved with its IP address and browser, to
+            protect accounts.
           </p>
         </Section>
 
@@ -132,8 +134,9 @@ function PrivacyPage() {
           <p>
             If you enable <em>Public portfolio</em> in Settings, your name, holdings, and trade
             history, including amounts, will be visible to anyone on the community feed, the
-            leaderboard and your public profile. You can turn this off at any time in Settings,
-            which will immediately hide your data from the public feed.
+            leaderboard and your public profile. Your notes and cash balance are never shown. You
+            can turn this off at any time in Settings, which will immediately hide your data from
+            the public feed.
           </p>
         </Section>
 

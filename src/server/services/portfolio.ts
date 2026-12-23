@@ -1,23 +1,18 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { holdings, lots, portfolioMeta, quoteCache } from "@/server/db/schema";
-import {
-  fetchEarnings,
-  fetchFundamentals,
-  fetchHistory,
-  fetchNews,
-  fetchQuote,
-} from "@/server/market/yahoo";
-import { getFxRate, getFxRates } from "@/server/market/fx";
+import { holdings, lots, portfolioMeta } from "@/server/db/schema";
+import { findFxRate, fxRateOn } from "@/server/market/fx";
+import { fetchCloseOn, fetchFundamentals, fetchQuote, fetchYearStart } from "@/server/market/yahoo";
 import type { HistoryRange } from "@/server/market/types";
-import type { Holding } from "@stocktracker/shared";
+import { compute, type Holding } from "@stocktracker/shared";
+import { costInPounds, priceAt, pricesInPounds, startOf } from "./series";
 
 // ─── Cash and realised gain ──────────────────────────────────────────────────
 
 /**
  * Moves the running totals by an amount. The sum happens inside the database, so two trades
- * saved at the same moment can't overwrite each other. (Older databases have no unique index
- * on user_id, so this can't be an upsert.)
+ * saved at the same moment can't overwrite each other. (It isn't an upsert because databases
+ * made before migration 0012 have no unique index on user_id.)
  */
 export function cashStatements(userId: string, cash: number, realised: number) {
   return [
@@ -46,41 +41,58 @@ export async function adjustCash(userId: string, delta: number, realised = 0) {
 
 // ─── getPortfolio ─────────────────────────────────────────────────────────────
 
-export async function getPortfolio(userId: string) {
+async function loadPortfolio(userId: string) {
   const [holdingRows, lotRows, [meta]] = await Promise.all([
     db.select().from(holdings).where(eq(holdings.userId, userId)),
-    db.select().from(lots).where(eq(lots.userId, userId)),
+    db.select().from(lots).where(eq(lots.userId, userId)).orderBy(asc(lots.dateBought)),
     db.select().from(portfolioMeta).where(eq(portfolioMeta.userId, userId)).limit(1),
   ]);
-
-  // Aggregate lots per ticker
   const lotsByTicker = new Map<string, typeof lotRows>();
-  for (const lot of lotRows) {
-    const arr = lotsByTicker.get(lot.ticker) ?? [];
-    arr.push(lot);
-    lotsByTicker.set(lot.ticker, arr);
+  for (const l of lotRows) {
+    const same = lotsByTicker.get(l.ticker);
+    if (same) same.push(l);
+    else lotsByTicker.set(l.ticker, [l]);
   }
+  return {
+    held: holdingRows
+      .map((h) => ({ ...h, lots: lotsByTicker.get(h.ticker) ?? [] }))
+      .map((h) => ({ ...h, units: h.lots.reduce((n, l) => n + l.units, 0) }))
+      .filter((h) => h.units > 0),
+    meta,
+  };
+}
+
+export async function getPortfolio(userId: string) {
+  const { held, meta } = await loadPortfolio(userId);
 
   const enriched = await Promise.all(
-    holdingRows.map(async (h) => {
-      const tickerLots = lotsByTicker.get(h.ticker) ?? [];
-      const totalUnits = tickerLots.reduce((s, l) => s + l.units, 0);
-      const avgBuyP =
-        totalUnits > 0 ? tickerLots.reduce((s, l) => s + l.buyPrice * l.units, 0) / totalUnits : 0;
-      const earliest = tickerLots.map((l) => l.dateBought).sort()[0];
-      const holdPeriodDays = earliest
-        ? Math.floor((Date.now() - new Date(earliest).getTime()) / 86_400_000)
-        : 0;
+    held.map(async (h) => {
+      const avgBuyP = h.lots.reduce((s, l) => s + l.buyPrice * l.units, 0) / h.units;
+      const holdPeriodDays = Math.max(
+        0,
+        Math.floor((Date.now() - startOf(h.lots[0].dateBought)) / 86_400_000),
+      );
 
-      const [quote, fund, ytdBars] = await Promise.all([
+      const [quote, fund, yearStart] = await Promise.all([
         fetchQuote(h.ticker).catch(() => null),
         fetchFundamentals(h.ticker).catch(() => null),
-        fetchHistory(h.ticker, "YTD").catch(() => [] as { ts: number; close: number }[]),
+        fetchYearStart(h.ticker).catch(() => null),
       ]);
-      const ytdValids = ytdBars.filter((b) => b.close > 0);
-      const ytdFirst = ytdValids[0]?.close ?? 0;
-      const ytdLast = ytdValids.at(-1)?.close ?? 0;
-      const ytdPct = ytdFirst > 0 ? (ytdLast / ytdFirst - 1) * 100 : 0;
+      const ytdPct = quote && yearStart ? (quote.lastPrice / yearStart - 1) * 100 : 0;
+
+      const currency = quote?.currency ?? h.currency;
+      if (currency !== h.currency) {
+        // Saved while prices were unavailable, so it was only a guess.
+        await db
+          .update(holdings)
+          .set({ currency })
+          .where(and(eq(holdings.userId, userId), eq(holdings.ticker, h.ticker)));
+      }
+      const [rate, costs] = await Promise.all([
+        findFxRate(currency),
+        Promise.all(h.lots.map((l) => costInPounds(l, currency))),
+      ]);
+      const tradingDay = quote?.marketTime.slice(0, 10) ?? "";
 
       // Prefer the live Yahoo name (full, up-to-date) over the stored name,
       // which may be a bare ticker or a truncated broker-CSV name. Fall back
@@ -95,12 +107,22 @@ export async function getPortfolio(userId: string) {
           (h.sector !== "EQUITY" ? h.sector : "") ||
           (fund?.sector !== "EQUITY" ? (fund?.sector ?? "") : "") ||
           "",
-        units: totalUnits,
+        units: h.units,
         avgBuyP,
-        // The live quote is authoritative for the instrument's native currency;
-        // fall back to the stored value when the quote is unavailable. `fxToGBP`
-        // is stamped in a second pass below once all currencies are known.
-        currency: quote?.currency ?? h.currency,
+        paidGBP: costs.reduce((a, b) => a + b, 0),
+        prevValueGBP:
+          quote && rate
+            ? h.lots.reduce(
+                (sum, l) =>
+                  sum +
+                  l.units *
+                    rate *
+                    (l.dateBought >= tradingDay ? l.buyPrice : quote.prevClose || quote.lastPrice),
+                0,
+              )
+            : 0,
+        currency,
+        fxToGBP: rate ?? 0,
         lastPrice: quote?.lastPrice ?? 0,
         prevClose: quote?.prevClose ?? 0,
         dayLow: quote?.dayLow ?? 0,
@@ -139,22 +161,14 @@ export async function getPortfolio(userId: string) {
         debtToEquity: fund?.debtToEquity,
         currentRatio: fund?.currentRatio,
         roe: fund?.roe,
-        roic: fund?.roic,
         analyst: fund?.analyst,
         thesis: h.thesis || undefined,
         bearCase: h.bearCase || undefined,
         realisedGL: null,
         ytdPct,
-        fxToGBP: 1, // stamped from live FX in the pass below
       } satisfies Holding;
     }),
   );
-
-  // Stamp each holding's native→GBP factor from live FX. Rates are resolved once
-  // for the distinct currency set (cached in-memory), then applied so `compute()`
-  // never has to fetch. GBp/GBP fold in as /100 and 1:1 respectively.
-  const fxRates = await getFxRates(enriched.map((h) => h.currency));
-  for (const h of enriched) h.fxToGBP = fxRates[h.currency] ?? 1;
 
   return {
     holdings: enriched,
@@ -165,84 +179,53 @@ export async function getPortfolio(userId: string) {
 
 // ─── getPortfolioHistory ─────────────────────────────────────────────────────
 
+/** What the current holdings were worth over a range, counting each purchase from its own date. */
 export async function getPortfolioHistory(userId: string, range: string) {
-  const [holdingRows, lotRows] = await Promise.all([
-    db.select().from(holdings).where(eq(holdings.userId, userId)),
-    db.select().from(lots).where(eq(lots.userId, userId)),
-  ]);
+  const { held } = await loadPortfolio(userId);
+  if (!held.length) return [];
 
-  const unitsByTicker = new Map<string, number>();
-  const earliestBought = new Map<string, number>();
-  for (const l of lotRows) {
-    unitsByTicker.set(l.ticker, (unitsByTicker.get(l.ticker) ?? 0) + l.units);
-    const date = new Date(l.dateBought).getTime();
-    const prev = earliestBought.get(l.ticker) ?? Infinity;
-    earliestBought.set(l.ticker, Math.min(prev, date));
-  }
-
-  const histories = await Promise.all(
-    holdingRows.map(async (h) => {
-      const units = unitsByTicker.get(h.ticker) ?? 0;
-      const divisor = 1 / (await getFxRate(h.currency)); // native units per pound
-      const startMs = earliestBought.get(h.ticker) ?? 0;
-      // Only count what had been bought by that day.
-      const bought = lotRows
-        .filter((l) => l.ticker === h.ticker)
-        .map((l) => ({ at: new Date(l.dateBought).getTime(), units: l.units }));
-      const unitsOn = (ts: number) =>
-        bought.reduce((sum, l) => (l.at <= ts ? sum + l.units : sum), 0);
-      const bars = await fetchHistory(h.ticker, range as HistoryRange).catch(
-        () => [] as { ts: number; close: number }[],
-      );
-      const filtered = bars
-        .filter((b) => b.ts >= startMs)
-        .map((b) => ({ ts: b.ts, value: (b.close / divisor) * unitsOn(b.ts) }));
-
-      // 1D fallback: if no intraday bars, use the current quote so this holding
-      // still contributes its full weight to the portfolio total.
-      if (filtered.length === 0 && range === "1D") {
-        try {
-          const q = await fetchQuote(h.ticker);
-          const price = q.lastPrice || q.prevClose;
-          if (price > 0 && units > 0) {
-            const todayMidnight = new Date();
-            todayMidnight.setHours(0, 0, 0, 0);
-            return [{ ts: todayMidnight.getTime(), value: (price / divisor) * units }];
-          }
-        } catch {}
-      }
-
-      return filtered;
+  const series = await Promise.all(
+    held.map(async (h) => {
+      const [points, quote, rate] = await Promise.all([
+        pricesInPounds(h.ticker, h.currency, range as HistoryRange),
+        fetchQuote(h.ticker).catch(() => null),
+        findFxRate(h.currency),
+      ]);
+      const now = quote && rate ? quote.lastPrice * rate : (points.at(-1)?.close ?? 0);
+      return {
+        // Without a past, a flat line is better than appearing out of nowhere at the end.
+        points: points.length ? points : now ? [{ ts: 0, close: now }] : [],
+        now,
+        asOf: quote ? Date.parse(quote.marketTime) : 0,
+        units: h.units,
+        lots: h.lots.map((l) => ({ at: startOf(l.dateBought), units: l.units })),
+      };
     }),
   );
+  const live = series.filter((s) => s.points.length > 0);
+  if (!live.length) return [];
 
-  if (histories.length === 0) return [] as { ts: number; value: number }[];
+  const first = Math.min(...live.flatMap((s) => s.lots.map((l) => l.at)));
+  const times = [...new Set(live.flatMap((s) => s.points.map((p) => p.ts)))]
+    .filter((ts) => ts >= first)
+    .sort((a, b) => a - b);
 
-  // Collect all unique timestamps across all holdings, sorted
-  const allTs = [...new Set(histories.flatMap((h) => h.map((p) => p.ts)))].sort((a, b) => a - b);
+  const history = times.map((ts) => ({
+    ts,
+    value: live.reduce((sum, s) => {
+      const units = s.lots.reduce((n, l) => (l.at <= ts ? n + l.units : n), 0);
+      return units ? sum + units * priceAt(s.points, ts) : sum;
+    }, 0),
+  }));
 
-  // Forward-fill each holding so every timestamp has a value once the holding starts
-  const tsMap = new Map<number, number>();
-  for (const [i, hist] of histories.entries()) {
-    if (hist.length === 0) continue;
-    const byTs = new Map(hist.map((p) => [p.ts, p.value]));
-    const startTs = hist[0].ts;
-    const ownedFrom = earliestBought.get(holdingRows[i].ticker) ?? startTs;
-    let last = 0;
-    for (const ts of allTs) {
-      if (ts < startTs) {
-        // Owned already, but its market opened later than the others: use its first price.
-        if (ts >= ownedFrom) tsMap.set(ts, (tsMap.get(ts) ?? 0) + hist[0].value);
-        continue;
-      }
-      if (byTs.has(ts)) last = byTs.get(ts)!;
-      if (last > 0) tsMap.set(ts, (tsMap.get(ts) ?? 0) + last);
-    }
+  // Finish on the price shown everywhere else.
+  const value = live.reduce((sum, s) => sum + s.now * s.units, 0);
+  const ts = Math.max(...live.map((s) => s.asOf), history.at(-1)?.ts ?? 0);
+  if (value > 0) {
+    if (history.at(-1)?.ts === ts) history.pop();
+    history.push({ ts, value });
   }
-
-  return Array.from(tsMap.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([ts, value]) => ({ ts, value }));
+  return history;
 }
 
 // ─── getPortfolioReturns ─────────────────────────────────────────────────────
@@ -280,20 +263,6 @@ export interface PeriodReturn {
   total: number;
 }
 
-/** Nearest bar to `target` by timestamp, over a series sorted ascending. */
-function nearestBar<T extends { ts: number }>(bars: T[], target: number): T {
-  let lo = 0,
-    hi = bars.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (bars[mid].ts < target) lo = mid + 1;
-    else hi = mid;
-  }
-  const right = bars[lo];
-  const left = bars[Math.max(0, lo - 1)];
-  return Math.abs(left.ts - target) <= Math.abs(right.ts - target) ? left : right;
-}
-
 /**
  * Market return of the portfolio as it is composed *today*, measured over each
  * trailing window: current units priced at the window's start versus their
@@ -304,57 +273,41 @@ function nearestBar<T extends { ts: number }>(bars: T[], target: number): T {
  * reports so the UI can flag a partial figure.
  */
 export async function getPortfolioReturns(userId: string): Promise<PeriodReturn[]> {
-  const [holdingRows, lotRows] = await Promise.all([
-    db.select().from(holdings).where(eq(holdings.userId, userId)),
-    db.select().from(lots).where(eq(lots.userId, userId)),
-  ]);
-
-  const unitsByTicker = new Map<string, number>();
-  for (const l of lotRows) {
-    unitsByTicker.set(l.ticker, (unitsByTicker.get(l.ticker) ?? 0) + l.units);
-  }
-
-  const held = holdingRows.filter((h) => (unitsByTicker.get(h.ticker) ?? 0) > 0);
+  const { held } = await loadPortfolio(userId);
 
   const series = await Promise.all(
     held.map(async (h) => {
-      const units = unitsByTicker.get(h.ticker)!;
-      const divisor = 1 / (await getFxRate(h.currency)); // native units per pound
-
-      // Daily bars for the last year, weekly bars for the four years before it.
-      // Both go through fetchHistory's cache, so all five windows cost at most
-      // two upstream lookups per holding.
-      const [recent, long] = await Promise.all([
-        fetchHistory(h.ticker, "1Y").catch(() => [] as { ts: number; close: number }[]),
-        fetchHistory(h.ticker, "5Y").catch(() => [] as { ts: number; close: number }[]),
+      // Daily for the last year, weekly for the four before it.
+      const [recent, long, quote, rate] = await Promise.all([
+        pricesInPounds(h.ticker, h.currency, "1Y"),
+        pricesInPounds(h.ticker, h.currency, "5Y"),
+        fetchQuote(h.ticker).catch(() => null),
+        findFxRate(h.currency),
       ]);
-
-      const byTs = new Map<number, number>();
-      for (const b of long) if (b.close > 0) byTs.set(b.ts, b.close);
-      for (const b of recent) if (b.close > 0) byTs.set(b.ts, b.close);
-
-      return Array.from(byTs.entries())
-        .sort(([a], [b]) => a - b)
-        .map(([ts, close]) => ({ ts, value: (close / divisor) * units }));
+      const dailyFrom = recent[0]?.ts ?? Infinity;
+      return {
+        units: h.units,
+        points: [...long.filter((p) => p.ts < dailyFrom), ...recent],
+        now: quote && rate ? quote.lastPrice * rate : (recent.at(-1)?.close ?? 0),
+      };
     }),
   );
 
-  const now = Date.now();
+  // Goes by date, so the figure doesn't depend on what time of day someone looks.
+  const endOfToday = (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000 - 1;
 
   return RETURN_PERIODS.map((period) => {
-    const cutoff = now - PERIOD_DAYS[period] * 86_400_000;
+    const cutoff = endOfToday - PERIOD_DAYS[period] * 86_400_000;
     const tolerance = PERIOD_TOLERANCE_DAYS[period] * 86_400_000;
 
     let then = 0;
     let latest = 0;
     let covered = 0;
 
-    for (const bars of series) {
-      if (bars.length < 2) continue;
-      const anchor = nearestBar(bars, cutoff);
-      if (Math.abs(anchor.ts - cutoff) > tolerance) continue;
-      then += anchor.value;
-      latest += bars.at(-1)!.value;
+    for (const { points, units, now: price } of series) {
+      if (points.length < 2 || points[0].ts > cutoff + tolerance) continue;
+      then += priceAt(points, cutoff) * units;
+      latest += price * units;
       covered++;
     }
 
@@ -373,62 +326,35 @@ export async function getPortfolioReturns(userId: string): Promise<PeriodReturn[
 
 // ─── getBenchmarkHistory ─────────────────────────────────────────────────────
 
+/** What the same money would be worth if it had gone into an index on the same days. */
 export async function getBenchmarkHistory(userId: string, ticker: string, range: string) {
-  const [lotRows, holdingRows] = await Promise.all([
-    db.select().from(lots).where(eq(lots.userId, userId)).orderBy(asc(lots.dateBought)),
-    db.select().from(holdings).where(eq(holdings.userId, userId)),
+  const { held } = await loadPortfolio(userId);
+  if (!held.length) return [];
+  const index = await fetchQuote(ticker).catch(() => null);
+  if (!index) return [];
+
+  const [points, bought] = await Promise.all([
+    pricesInPounds(ticker, index.currency, range as HistoryRange),
+    Promise.all(
+      held.flatMap((h) =>
+        h.lots.map(async (l) => {
+          const [cost, close, rate] = await Promise.all([
+            costInPounds(l, h.currency),
+            fetchCloseOn(ticker, l.dateBought).catch(() => null),
+            fxRateOn(index.currency, l.dateBought),
+          ]);
+          return { at: startOf(l.dateBought), units: close && rate ? cost / (close * rate) : 0 };
+        }),
+      ),
+    ),
   ]);
-
-  if (lotRows.length === 0) return [] as { ts: number; value: number }[];
-
-  const currencyMap = new Map(holdingRows.map((h) => [h.ticker, h.currency]));
-  const fxRates = await getFxRates([...currencyMap.values()]);
-
-  const sortedLots = lotRows
-    .map((l) => {
-      const rate = fxRates[currencyMap.get(l.ticker) ?? "GBp"] ?? 1 / 100;
-      return { dateMs: new Date(l.dateBought).getTime(), costGBP: l.buyPrice * l.units * rate };
-    })
-    .sort((a, b) => a.dateMs - b.dateMs);
-
-  // Fetch full history (for purchase-date price lookup) and range history (for display)
-  const [allBars, rangeBars] = await Promise.all([
-    fetchHistory(ticker, "All" as HistoryRange).catch(() => [] as { ts: number; close: number }[]),
-    fetchHistory(ticker, range as HistoryRange).catch(() => [] as { ts: number; close: number }[]),
-  ]);
-
-  if (allBars.length === 0 || rangeBars.length === 0) return [] as { ts: number; value: number }[];
-
-  const sortedAll = [...allBars].sort((a, b) => a.ts - b.ts);
-
-  function nearestClose(ts: number): number {
-    let lo = 0,
-      hi = sortedAll.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (sortedAll[mid].ts < ts) lo = mid + 1;
-      else hi = mid;
-    }
-    const l = sortedAll[Math.max(0, lo - 1)];
-    const r = sortedAll[lo];
-    return (Math.abs(l.ts - ts) <= Math.abs(r.ts - ts) ? l : r).close;
-  }
-
-  // Convert each lot into benchmark units bought at the purchase-date price
-  const benchLots = sortedLots.map((l) => {
-    const price = nearestClose(l.dateMs);
-    return { dateMs: l.dateMs, units: price > 0 ? l.costGBP / price : 0 };
-  });
-
-  // For each display bar, accumulate units from all lots bought on or before that date
-  return rangeBars
-    .sort((a, b) => a.ts - b.ts)
-    .map((bar) => {
-      const totalUnits = benchLots
-        .filter((l) => l.dateMs <= bar.ts)
-        .reduce((s, l) => s + l.units, 0);
-      return { ts: bar.ts, value: +(totalUnits * bar.close).toFixed(2) };
-    });
+  const first = Math.min(...bought.map((l) => l.at));
+  return points
+    .filter((p) => p.ts >= first)
+    .map((p) => ({
+      ts: p.ts,
+      value: +(bought.reduce((n, l) => (l.at <= p.ts ? n + l.units : n), 0) * p.close).toFixed(2),
+    }));
 }
 
 // ─── saveNotes ────────────────────────────────────────────────────────────────
@@ -446,66 +372,14 @@ export async function saveNotes(
 // ─── getWidgetSummary ─────────────────────────────────────────────────────────
 
 export async function getWidgetSummary(userId: string) {
-  const [holdingRows, lotRows, [meta]] = await Promise.all([
-    db.select().from(holdings).where(eq(holdings.userId, userId)),
-    db.select().from(lots).where(eq(lots.userId, userId)),
-    db.select().from(portfolioMeta).where(eq(portfolioMeta.userId, userId)).limit(1),
-  ]);
-
-  let totalGBP = meta?.cashGBP ?? 0;
-  let dayChangeGBP = 0;
-  let totalCostGBP = 0;
-
-  const lotsByTicker = new Map<string, typeof lotRows>();
-  for (const lot of lotRows) {
-    const arr = lotsByTicker.get(lot.ticker) ?? [];
-    arr.push(lot);
-    lotsByTicker.set(lot.ticker, arr);
-  }
-
-  for (const h of holdingRows) {
-    const tickerLots = lotsByTicker.get(h.ticker) ?? [];
-    const totalUnits = tickerLots.reduce((s, l) => s + l.units, 0);
-    if (totalUnits <= 0) continue;
-
-    const [cachedQuote] = await db
-      .select({ payload: quoteCache.payload })
-      .from(quoteCache)
-      .where(and(eq(quoteCache.ticker, h.ticker), eq(quoteCache.kind, "quote")))
-      .limit(1);
-
-    if (cachedQuote?.payload) {
-      const q = cachedQuote.payload as Record<string, unknown>;
-      const lastPrice = typeof q.lastPrice === "number" ? q.lastPrice : 0;
-      const prevClose = typeof q.prevClose === "number" ? q.prevClose : 0;
-      // Convert the native price to GBP via live FX (folds in the /100 pence rule
-      // for GBp). The quote payload's currency is authoritative; fall back to the
-      // stored holding currency when absent.
-      const nativeCurrency = typeof q.currency === "string" ? q.currency : h.currency;
-      const f = await getFxRate(nativeCurrency);
-      totalGBP += lastPrice * totalUnits * f;
-      if (prevClose > 0) {
-        dayChangeGBP += (lastPrice - prevClose) * totalUnits * f;
-      }
-      // Cost basis using current FX rate (reasonable widget approximation)
-      for (const lot of tickerLots) {
-        if (lot.units > 0) {
-          totalCostGBP += lot.buyPrice * lot.units * f;
-        }
-      }
-    }
-  }
-
-  const dayChangePct = totalGBP > 0 ? (dayChangeGBP / (totalGBP - dayChangeGBP)) * 100 : 0;
-  const lifetimeGBP = totalGBP - totalCostGBP;
-  const lifetimePct = totalCostGBP > 0 ? (lifetimeGBP / totalCostGBP) * 100 : 0;
-
+  const { holdings: list, cashGBP } = await getPortfolio(userId);
+  const p = compute(list, cashGBP);
   return {
-    totalGBP,
-    dayChangeGBP,
-    dayChangePct,
-    lifetimeGBP,
-    lifetimePct,
+    totalGBP: p.totalValue,
+    dayChangeGBP: p.dayChangeGBP,
+    dayChangePct: p.dayChangePct,
+    lifetimeGBP: p.unrealisedGL,
+    lifetimePct: p.unrealisedPct,
     asOf: new Date().toISOString(),
   };
 }

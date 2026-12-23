@@ -6,6 +6,7 @@ import { auth } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { oauthClient, oauthConsent } from "@/server/db/auth-schema";
 import { getAuthEnv } from "@/server/env";
+import { ON_SITE } from "./edits";
 import { MCP_SCOPE, MCP_WRITE_SCOPE } from "./scope";
 import { createMcpServer, type McpAccess } from "./tools";
 
@@ -129,9 +130,11 @@ async function accessFromToken(header: string | null): Promise<McpAccess | null>
     )
     .limit(1);
   if (!approved) return null;
+  const name = approved.appName?.trim().slice(0, 60);
   return {
     userId: claims.sub,
-    appName: approved.appName?.trim().slice(0, 60) || "An app",
+    // Apps choose their own name. Changes under "You" are the ones made on the site, and hidden.
+    appName: !name || name === ON_SITE ? "Unnamed app" : name,
     // Both have to agree: the token, and what the person has approved since.
     canEdit: scopes.includes(MCP_WRITE_SCOPE) && approved.scopes.includes(MCP_WRITE_SCOPE),
   };

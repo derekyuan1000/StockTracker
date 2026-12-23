@@ -1,4 +1,5 @@
 import type { RouteEntry } from "../router";
+import * as edits from "@/server/mcp/edits";
 import * as cash from "@/server/services/cash";
 import { AddCashFlowSchema } from "@stocktracker/api-contracts";
 import { z } from "zod";
@@ -16,25 +17,27 @@ export const cashRoutes: RouteEntry[] = [
     requireAuth: true,
     handler: async ({ request, userId }) => {
       const body = AddCashFlowSchema.parse(await request.json());
-      await cash.addCashFlow(userId!, body);
-      return { ok: true };
+      return edits.recordCash(
+        { userId: userId!, appName: edits.ON_SITE },
+        { ...body, allowDuplicate: true },
+      );
     },
   },
   {
     method: "DELETE",
     pattern: "/api/v1/cash/flows/:id",
     requireAuth: true,
-    handler: async ({ params, userId }) => {
-      await cash.deleteCashFlow(userId!, Number(params.id));
-      return { ok: true };
-    },
+    handler: async ({ params, userId }) =>
+      edits.removeCashEntry({ userId: userId!, appName: edits.ON_SITE }, Number(params.id)),
   },
   {
     method: "POST",
     pattern: "/api/v1/cash/adjust",
     requireAuth: true,
     handler: async ({ request, userId }) => {
-      const { delta } = z.object({ delta: z.number() }).parse(await request.json());
+      const { delta } = z
+        .object({ delta: z.number().min(-1e9).max(1e9) })
+        .parse(await request.json());
       await cash.updateCash(userId!, delta);
       return { ok: true };
     },
@@ -44,7 +47,9 @@ export const cashRoutes: RouteEntry[] = [
     pattern: "/api/v1/cash/balance",
     requireAuth: true,
     handler: async ({ request, userId }) => {
-      const { amountGBP } = z.object({ amountGBP: z.number() }).parse(await request.json());
+      const { amountGBP } = z
+        .object({ amountGBP: z.number().min(-1e9).max(1e9) })
+        .parse(await request.json());
       await cash.setCashBalance(userId!, amountGBP);
       return { ok: true };
     },

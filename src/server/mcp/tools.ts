@@ -168,6 +168,7 @@ export function createMcpServer(access: McpAccess) {
         ...trades.map((t) => ({
           date: t.date,
           type: t.type as string,
+          transactionId: t.ticker ? t.id : null,
           ticker: t.ticker || null,
           name: t.ticker ? t.name : null,
           units: t.ticker ? t.units : null,

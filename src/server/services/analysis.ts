@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { holdings, lots } from "@/server/db/schema";
-import { getFxRates } from "@/server/market/fx";
-import { fetchHistory, fetchFundamentals } from "@/server/market/yahoo";
+import { getFxRates, wholeCurrency } from "@/server/market/fx";
+import { fetchFundamentals, fetchQuote } from "@/server/market/yahoo";
+import { costInPounds, isWeekly, pricesInPounds, startOf } from "./series";
 import type { HistoryRange } from "@/server/market/types";
 import type {
   PortfolioAnalysis,
@@ -12,23 +13,20 @@ import type {
   IncomeMetrics,
 } from "@stocktracker/api-contracts";
 
-function chunk<T>(arr: T[], n: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
-  return out;
-}
-
 const DAY_MS = 86_400_000;
 
 /**
- * One closing price per calendar day. London and New York bars are stamped with different
- * opening times, so without this they never line up.
+ * One closing price per calendar day, or per week. London and New York prices are stamped with
+ * different times, so without this they never line up.
  */
-export function byDay(bars: { ts: number; close: number }[]) {
-  const days = new Map<number, number>();
+export function byPeriod(bars: { ts: number; close: number }[], days: 1 | 7 = 1) {
+  const span = days * DAY_MS;
+  const periods = new Map<number, number>();
   for (const b of [...bars].sort((x, y) => x.ts - y.ts))
-    if (b.close > 0) days.set(Math.floor(b.ts / DAY_MS) * DAY_MS, b.close);
-  return [...days].map(([ts, close]) => ({ ts, close }));
+    // Day zero was a Thursday, so weeks here run Monday to Sunday.
+    if (b.close > 0)
+      periods.set(Math.floor((b.ts + (days === 7 ? 3 * DAY_MS : 0)) / span), b.close);
+  return [...periods].map(([n, close]) => ({ ts: n * span, close }));
 }
 
 /** Adds series up day by day, carrying a price over the days its market was shut. */
@@ -102,6 +100,10 @@ function maxDrawdown(prices: number[]): { pct: number; series: number[] } {
 
 const RISK_FREE = 0.04;
 
+const sectorOf = (h: { sector: string; bucket: string }) =>
+  (h.sector && h.sector !== "ETF" && h.sector !== "MUTUALFUND" ? h.sector : "") ||
+  (h.bucket === "Fund" || h.sector ? "Funds" : "Other");
+
 export async function getPortfolioAnalysis(
   userId: string,
   range: string,
@@ -114,53 +116,48 @@ export async function getPortfolioAnalysis(
 
   if (holdingRows.length === 0) return emptyAnalysis(range, benchmark);
 
-  // Native units per pound: 100 for pence, 1 for pounds, live FX for the rest.
-  const fxRates = await getFxRates(holdingRows.map((h) => h.currency));
-  const perPound = (currency = "GBP") => 1 / (fxRates[currency] ?? 1);
-
   const unitsByTicker = new Map<string, number>();
   const costByTicker = new Map<string, number>();
-  for (const l of lotRows) {
-    unitsByTicker.set(l.ticker, (unitsByTicker.get(l.ticker) ?? 0) + l.units);
-    const h = holdingRows.find((r) => r.ticker === l.ticker);
-    const div = perPound(h?.currency);
-    costByTicker.set(l.ticker, (costByTicker.get(l.ticker) ?? 0) + (l.buyPrice * l.units) / div);
-  }
+  await Promise.all(
+    lotRows.map(async (l) => {
+      unitsByTicker.set(l.ticker, (unitsByTicker.get(l.ticker) ?? 0) + l.units);
+      const h = holdingRows.find((r) => r.ticker === l.ticker);
+      const cost = await costInPounds(l, h?.currency ?? "GBp");
+      costByTicker.set(l.ticker, (costByTicker.get(l.ticker) ?? 0) + cost);
+    }),
+  );
+  const fxRates = await getFxRates(holdingRows.map((h) => h.currency));
 
-  const tickers = holdingRows.map((h) => h.ticker);
-  const histResults = new Map<string, { ts: number; close: number }[]>();
-  for (const batch of chunk(tickers, 5)) {
-    const results = await Promise.allSettled(
-      batch.map((t) => fetchHistory(t, range as HistoryRange)),
+  // Everything here is in pounds, so currency moves count as they would for the owner.
+  const weekly = isWeekly(range);
+  const period = weekly ? 7 : 1;
+  // "All" means since the first purchase, not since each company was first listed.
+  const since = range === "All" ? Math.min(...lotRows.map((l) => startOf(l.dateBought))) : 0;
+  const inPounds = async (ticker: string, currency: string) =>
+    byPeriod(
+      (await pricesInPounds(ticker, currency, range as HistoryRange)).filter((b) => b.ts >= since),
+      period,
     );
-    results.forEach((r, i) => {
-      histResults.set(batch[i], r.status === "fulfilled" ? byDay(r.value) : []);
-    });
-  }
 
-  const fundResults = new Map<string, Awaited<ReturnType<typeof fetchFundamentals>>>();
-  for (const batch of chunk(tickers, 5)) {
-    const results = await Promise.allSettled(batch.map((t) => fetchFundamentals(t)));
-    results.forEach((r, i) => {
-      if (r.status === "fulfilled") fundResults.set(batch[i], r.value);
-    });
-  }
-
-  let benchReturns: { ts: number; ret: number }[] = [];
-  if (benchmark) {
-    try {
-      const bars = await fetchHistory(benchmark, range as HistoryRange);
-      benchReturns = toReturns(byDay(bars));
-    } catch {}
-  }
+  const [histories, funds, benchBars] = await Promise.all([
+    Promise.all(holdingRows.map((h) => inPounds(h.ticker, h.currency))),
+    Promise.all(holdingRows.map((h) => fetchFundamentals(h.ticker).catch(() => null))),
+    benchmark
+      ? fetchQuote(benchmark)
+          .then((q) => inPounds(benchmark, q.currency))
+          .catch(() => [])
+      : [],
+  ]);
+  const histResults = new Map(holdingRows.map((h, i) => [h.ticker, histories[i]]));
+  const fundResults = new Map(holdingRows.map((h, i) => [h.ticker, funds[i]]));
+  const benchReturns = toReturns(benchBars);
 
   // Current market value per holding (last close from history)
   const mvByTicker = new Map<string, number>();
   for (const h of holdingRows) {
     const bars = histResults.get(h.ticker) ?? [];
     const lastClose = bars.at(-1)?.close ?? 0;
-    const div = perPound(h.currency);
-    mvByTicker.set(h.ticker, (lastClose * (unitsByTicker.get(h.ticker) ?? 0)) / div);
+    mvByTicker.set(h.ticker, lastClose * (unitsByTicker.get(h.ticker) ?? 0));
   }
   const totalMV = [...mvByTicker.values()].reduce((s, v) => s + v, 0);
 
@@ -168,7 +165,7 @@ export async function getPortfolioAnalysis(
   const totals = sumByDay(
     holdingRows.map((h) => ({
       bars: histResults.get(h.ticker) ?? [],
-      units: (unitsByTicker.get(h.ticker) ?? 0) / perPound(h.currency),
+      units: unitsByTicker.get(h.ticker) ?? 0,
     })),
   ).filter((t) => t.close > 0);
   const portfolioTs = totals.map((t) => t.ts);
@@ -176,8 +173,7 @@ export async function getPortfolioAnalysis(
   const portfolioReturns = toReturns(totals);
   const rets = portfolioReturns.map((r) => r.ret);
   const sd = stddev(rets);
-  // The 5-year history is weekly; every other range is daily.
-  const perYear = range === "5Y" ? 52 : 252;
+  const perYear = weekly ? 52 : 252;
   const annualizedVol = sd * Math.sqrt(perYear) * 100;
   const sharpe = sd > 0 ? ((mean(rets) - RISK_FREE / perYear) / sd) * Math.sqrt(perYear) : 0;
   const { pct: maxDD, series: ddSeries } = maxDrawdown(portfolioPrices);
@@ -216,16 +212,15 @@ export async function getPortfolioAnalysis(
 
   const sectorMap = new Map<string, number>();
   for (const h of holdingRows) {
-    const label = h.sector || "Other";
+    const label = sectorOf(h);
     sectorMap.set(label, (sectorMap.get(label) ?? 0) + (mvByTicker.get(h.ticker) ?? 0));
   }
 
   const currencyMap = new Map<string, number>();
   for (const h of holdingRows) {
-    currencyMap.set(
-      h.currency,
-      (currencyMap.get(h.currency) ?? 0) + (mvByTicker.get(h.ticker) ?? 0),
-    );
+    // Pence and pounds are one currency.
+    const label = wholeCurrency(h.currency);
+    currencyMap.set(label, (currencyMap.get(label) ?? 0) + (mvByTicker.get(h.ticker) ?? 0));
   }
 
   const bucketMap = new Map<string, number>();
@@ -273,20 +268,26 @@ export async function getPortfolioAnalysis(
   };
 
   // ─── Attribution ─────────────────────────────────────────────────────────────
+  const startValue = holdingRows.reduce(
+    (sum, h) =>
+      sum + (histResults.get(h.ticker)?.[0]?.close ?? 0) * (unitsByTicker.get(h.ticker) ?? 0),
+    0,
+  );
   const byHolding = holdingRows
     .map((h) => {
       const bars = (histResults.get(h.ticker) ?? []).sort((a, b) => a.ts - b.ts);
       const firstClose = bars[0]?.close ?? 0;
       const lastClose = bars.at(-1)?.close ?? 0;
       const periodReturnPct = firstClose > 0 ? ((lastClose - firstClose) / firstClose) * 100 : 0;
-      const contribution = ((allocMap.get(h.ticker) ?? 0) / 100) * (periodReturnPct / 100) * 100;
+      const gained = (lastClose - firstClose) * (unitsByTicker.get(h.ticker) ?? 0);
+      const contribution = startValue > 0 ? (gained / startValue) * 100 : 0;
       return { ticker: h.ticker, name: h.name, contribution, periodReturnPct };
     })
     .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
 
   const sectorAttr = new Map<string, number>();
   for (const item of byHolding) {
-    const label = holdingRows.find((r) => r.ticker === item.ticker)?.sector || "Other";
+    const label = sectorOf(holdingRows.find((r) => r.ticker === item.ticker)!);
     sectorAttr.set(label, (sectorAttr.get(label) ?? 0) + item.contribution);
   }
 
@@ -302,8 +303,7 @@ export async function getPortfolioAnalysis(
     .map((h) => {
       const fund = fundResults.get(h.ticker);
       const units = unitsByTicker.get(h.ticker) ?? 0;
-      const div = perPound(h.currency);
-      const annualIncomeGBP = fund?.divRateAnnual ? (fund.divRateAnnual * units) / div : 0;
+      const annualIncomeGBP = (fund?.divRateAnnual ?? 0) * units * (fxRates[h.currency] ?? 0);
       const costGBP = costByTicker.get(h.ticker) ?? 0;
       return {
         ticker: h.ticker,

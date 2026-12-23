@@ -8,12 +8,15 @@ import { authMiddleware } from "@/fns/_middleware";
 export type UserSettings = {
   portfolioPublic: boolean;
   theme: "dark" | "light" | "system";
+  /** False until they pick a theme. Then it follows them to every device. */
+  themeChosen: boolean;
   onboarded: boolean;
 };
 
 const DEFAULT_SETTINGS: UserSettings = {
   portfolioPublic: false,
   theme: "dark",
+  themeChosen: false,
   onboarded: false,
 };
 
@@ -31,6 +34,7 @@ export const getSettings = createServerFn()
       .select({
         portfolioPublic: userSettings.portfolioPublic,
         theme: userSettings.theme,
+        themeChosen: userSettings.themeChosen,
         onboarded: userSettings.onboarded,
       })
       .from(userSettings)
@@ -41,6 +45,7 @@ export const getSettings = createServerFn()
     return {
       portfolioPublic: Boolean(row.portfolioPublic),
       theme: row.theme as UserSettings["theme"],
+      themeChosen: Boolean(row.themeChosen),
       onboarded: Boolean(row.onboarded),
     };
   });
@@ -58,12 +63,13 @@ export const updateSettings = createServerFn()
   )
   .handler(async ({ context, data }) => {
     const { userId } = context;
+    const set = { ...data, ...(data.theme && { themeChosen: true }), updatedAt: new Date() };
     await db
       .insert(userSettings)
-      .values({ userId, ...DEFAULT_SETTINGS, ...data, updatedAt: new Date() })
+      .values({ userId, ...DEFAULT_SETTINGS, ...set })
       .onConflictDoUpdate({
         target: userSettings.userId,
-        set: { ...data, updatedAt: new Date() },
+        set,
       });
     return { ok: true };
   });

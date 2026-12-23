@@ -89,7 +89,7 @@ Open [http://localhost:8080](http://localhost:8080). Sign in with Google, add a 
 bun run db:generate   # generate a new migration after schema changes
 bun run db:migrate    # apply pending migrations
 bun run db:studio     # open Drizzle Studio (visual DB explorer)
-bun run db:reset      # wipe and re-migrate (destructive — local only)
+bun run db:reset      # delete everything (destructive, local only)
 ```
 
 ---
@@ -132,7 +132,6 @@ scripts/          # DB maintenance scripts
 ## Commands
 
 - [**Web app commands**](COMMANDS.md) — dev server, build, database, deployment
-- [**Mobile app commands**](apps/mobile/COMMANDS.md) — Expo, EAS build, environment setup
 
 ## Related
 

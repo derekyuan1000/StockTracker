@@ -5,6 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
 
 export const Route = createFileRoute("/reset-password")({
+  head: () => ({ meta: [{ title: "Reset password — StockTracker" }] }),
   validateSearch: (search: Record<string, unknown>) => ({
     token: String(search.token ?? ""),
   }),
@@ -47,6 +48,8 @@ function ResetPasswordPage() {
       } else {
         setDone(true);
       }
+    } catch {
+      setError("We couldn’t reach the server. Check your connection and try again.");
     } finally {
       setLoading(false);
     }

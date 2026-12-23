@@ -1,52 +1,34 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import {
-  ArrowDownCircle,
-  ArrowUpCircle,
-  Download,
-  Loader2,
-  Lock,
-  Pencil,
-  PlusCircle,
-  Trash2,
-  Unlock,
-  Upload,
-} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Download, Pencil, PlusCircle, Trash2, Upload } from "lucide-react";
 import { TradeChip } from "@/components/TradeChip";
 import { AppShell } from "@/components/AppShell";
 import { AddHoldingDialog } from "@/components/HoldingDialogs";
 import {
-  DeletePurchaseDialog,
-  EditPurchaseDialog,
-  type Purchase,
+  DeleteTradeDialog,
+  type EditableTrade,
+  EditTradeDialog,
 } from "@/components/PurchaseDialogs";
 import {
-  addCashFlow,
-  addHolding,
-  addTrade,
-  deleteCashFlow,
-  deleteTrade,
-  getCashFlows,
-  getPriceForDate,
-  getTrades,
-  getTransactions,
-  searchTicker,
-  sellUnits,
-  setCashBalance,
-  updateCash,
-} from "@/fns/holdings";
+  CashFlowDialog,
+  DeleteFlowDialog,
+  type Flow,
+  SetBalanceDialog,
+} from "@/components/CashDialogs";
+import { ImportCSVDialog } from "@/components/ImportCSVDialog";
+import { getCashFlows, getTrades, getTransactions } from "@/fns/holdings";
 import {
   dirClass,
   fmtDate,
   fmtGBP,
   fmtGBPSigned,
-  fmtNum,
+  fmtUnits,
+  localToday,
   fmtPrice,
   tradeCurrency,
 } from "@/lib/format";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import {
   Table,
@@ -57,22 +39,6 @@ import {
   TableCell,
   TableNumericCell,
 } from "@/components/ui/table";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 
 export const Route = createFileRoute("/transactions")({
   loader: ({ context: { queryClient } }) =>
@@ -103,105 +69,6 @@ export const Route = createFileRoute("/transactions")({
 });
 
 type Tx = Awaited<ReturnType<typeof getTransactions>>[number];
-type Flow = Awaited<ReturnType<typeof getCashFlows>>["flows"][number];
-type CsvRow =
-  | { kind: "BUY"; ticker: string; units: number; price: number; date: string }
-  | { kind: "SELL"; ticker: string; units: number; price: number; date: string }
-  | { kind: "DEPOSIT"; amount: number; date: string }
-  | { kind: "FEE"; amount: number; date: string };
-
-// ─── CSV helpers ─────────────────────────────────────────────────────────────
-
-function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (line[i] === "," && !inQuotes) {
-      result.push(current);
-      current = "";
-    } else {
-      current += line[i];
-    }
-  }
-  result.push(current);
-  return result;
-}
-
-function parsePortfolioCSV(text: string): { rows: CsvRow[]; skipped: number } {
-  const lines = text.trim().split(/\r?\n/);
-  if (lines.length < 2) return { rows: [], skipped: 0 };
-
-  const headers = parseCsvLine(lines[0]).map((h) => h.trim().replace(/^"|"$/g, ""));
-  const col = (name: string) => headers.indexOf(name);
-
-  const symIdx = col("Symbol");
-  const typeIdx = col("Transaction Type");
-  const dateIdx = col("Trade Date");
-  const priceIdx = col("Purchase Price");
-  const qtyIdx = col("Quantity");
-
-  const rows: CsvRow[] = [];
-  let skipped = 0;
-
-  for (let i = 1; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
-    const cols = parseCsvLine(lines[i]).map((c) => c.trim().replace(/^"|"$/g, ""));
-
-    const ticker = cols[symIdx] ?? "";
-    const type = cols[typeIdx] ?? "";
-    const rawDate = cols[dateIdx] ?? "";
-    const qty = parseFloat(cols[qtyIdx] ?? "");
-
-    if (rawDate.length !== 8 || !isFinite(qty) || qty <= 0) {
-      skipped++;
-      continue;
-    }
-    const date = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
-
-    if (ticker === "$$CASH_TX") {
-      if (type === "DEPOSIT") {
-        rows.push({ kind: "DEPOSIT", amount: qty, date });
-      } else if (type === "FEE") {
-        rows.push({ kind: "FEE", amount: qty, date });
-      } else {
-        skipped++;
-      }
-      continue;
-    }
-
-    if (type === "BUY") {
-      const price = parseFloat(cols[priceIdx] ?? "");
-      if (!isFinite(price) || price <= 0) {
-        skipped++;
-        continue;
-      }
-      rows.push({ kind: "BUY", ticker, units: qty, price, date });
-    } else if (type === "SELL") {
-      const sellPrice = parseFloat(cols[priceIdx] ?? "");
-      rows.push({
-        kind: "SELL",
-        ticker,
-        units: qty,
-        price: isFinite(sellPrice) && sellPrice > 0 ? sellPrice : 0,
-        date,
-      });
-    } else {
-      skipped++;
-    }
-  }
-
-  rows.sort((a, b) => a.date.localeCompare(b.date));
-  return { rows, skipped };
-}
-
 function exportCSV(rows: Tx[]) {
   const cols = [
     "Date",
@@ -221,7 +88,7 @@ function exportCSV(rows: Tx[]) {
     r.ticker,
     r.name,
     r.units,
-    r.buyPrice.toFixed(2),
+    Number(r.buyPrice.toFixed(6)),
     r.currency,
     r.costGBP.toFixed(2),
     r.lastPrice > 0 ? r.lastPrice.toFixed(2) : "",
@@ -236,7 +103,7 @@ function exportCSV(rows: Tx[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `transactions-${new Date().toISOString().split("T")[0]}.csv`;
+  a.download = `transactions-${localToday()}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -246,15 +113,6 @@ function exportCSV(rows: Tx[]) {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 function TransactionsPage() {
-  const queryClient = useQueryClient();
-
-  const refresh = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    queryClient.invalidateQueries({ queryKey: ["cash-flows"] });
-    queryClient.invalidateQueries({ queryKey: ["trades"] });
-    queryClient.invalidateQueries({ queryKey: ["portfolio"] });
-  }, [queryClient]);
-
   return (
     <AppShell>
       <div className="mb-8">
@@ -264,10 +122,10 @@ function TransactionsPage() {
         </p>
       </div>
 
-      <CashTab refresh={refresh} />
+      <CashTab />
 
       <div className="mt-10">
-        <TransactionsTab refresh={refresh} />
+        <TransactionsTab />
       </div>
     </AppShell>
   );
@@ -275,9 +133,7 @@ function TransactionsPage() {
 
 // ─── Transactions tab ─────────────────────────────────────────────────────────
 
-type TradeRow = Awaited<ReturnType<typeof getTrades>>[number];
-
-function TransactionsTab({ refresh }: { refresh: () => void }) {
+function TransactionsTab() {
   const { data: transactions = [] } = useQuery({
     queryKey: ["transactions"],
     queryFn: () => getTransactions(),
@@ -294,24 +150,22 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
     queryFn: () => getTrades(),
   });
 
-  const [deleteTradeTarget, setDeleteTradeTarget] = useState<TradeRow | null>(null);
-  const [editTarget, setEditTarget] = useState<Purchase | null>(null);
-  const [deletePurchaseTarget, setDeletePurchaseTarget] = useState<Purchase | null>(null);
+  const [editTarget, setEditTarget] = useState<EditableTrade | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EditableTrade | null>(null);
   const [deleteFlowTarget, setDeleteFlowTarget] = useState<Flow | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addCashOpen, setAddCashOpen] = useState(false);
-  const [importRows, setImportRows] = useState<CsvRow[] | null>(null);
-  const [importSkipped, setImportSkipped] = useState(0);
-  const [importHelp, setImportHelp] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const totals = useMemo(() => {
-    const cost = transactions.reduce((s, r) => s + r.costGBP, 0);
-    const value = transactions.reduce((s, r) => s + r.valueGBP, 0);
+    // Without a price a purchase's value isn't known, so it can't count either way.
+    const known = transactions.filter((r) => r.lastPrice > 0);
+    const cost = known.reduce((s, r) => s + r.costGBP, 0);
+    const value = known.reduce((s, r) => s + r.valueGBP, 0);
     return { cost, value, gain: value - cost };
   }, [transactions]);
 
-  // Combined view: DB trades (all imported/manual buys, sells, deposits, fees) + manual cash flows
+  // Trades and cash in one list, newest first.
   const combined = useMemo(() => {
     const tradeItems = tradeRows.map((t) => ({
       kind: "trade" as const,
@@ -328,20 +182,6 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
     return [...tradeItems, ...flowItems].sort((a, b) => b.date.localeCompare(a.date));
   }, [tradeRows, manualFlows]);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = "";
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const text = ev.target?.result as string;
-      const { rows, skipped } = parsePortfolioCSV(text);
-      setImportSkipped(skipped);
-      setImportRows(rows);
-    };
-    reader.readAsText(file, "utf-8");
-  };
-
   return (
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
@@ -355,7 +195,7 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
           <Button
             variant="ghost-line"
             className="border-hairline text-text-muted hover:text-text-strong"
-            onClick={() => setImportHelp(true)}
+            onClick={() => setImportOpen(true)}
           >
             <Upload className="mr-2 h-4 w-4" />
             Import CSV
@@ -386,13 +226,6 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
             Add holding
           </Button>
         </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".csv,text/csv"
-          className="hidden"
-          onChange={handleFileChange}
-        />
       </div>
 
       <Card className="overflow-x-auto">
@@ -462,9 +295,10 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
               const isBuy = tx.type === "buy";
               const isSell = tx.type === "sell";
               const isStockTx = isBuy || isSell;
-              const { purchaseId } = tx;
               const currency = tx.currency ?? tradeCurrency(tx);
-              const purchase: Purchase | null = purchaseId ? { ...tx, purchaseId, currency } : null;
+              const editable: EditableTrade | null =
+                tx.type === "buy" || tx.type === "sell" ? { ...tx, type: tx.type, currency } : null;
+              const what = `${tx.name} ${isSell ? "sale" : "purchase"}, ${fmtDate(tx.date)}`;
               return (
                 <TableRow key={row.key}>
                   <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">
@@ -488,7 +322,7 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
                     )}
                   </TableCell>
                   <TableNumericCell className={isStockTx ? "" : "text-text-muted"}>
-                    {isStockTx ? fmtNum(tx.units, 2) : "—"}
+                    {isStockTx ? fmtUnits(tx.units) : "—"}
                   </TableNumericCell>
                   <TableNumericCell className={isStockTx ? "" : "text-text-muted"}>
                     {isStockTx ? fmtPrice(tx.price, currency) : "—"}
@@ -501,26 +335,26 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
                   </TableNumericCell>
                   <TableCell className="pr-4 text-right">
                     <div className="flex items-center justify-end">
-                      {purchase && (
-                        <button
-                          aria-label={`Edit ${tx.name} purchase`}
-                          title="Edit"
-                          className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-text-strong"
-                          onClick={() => setEditTarget(purchase)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
+                      {editable && (
+                        <>
+                          <button
+                            aria-label={`Edit ${what}`}
+                            title="Edit"
+                            className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-text-strong"
+                            onClick={() => setEditTarget(editable)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            aria-label={`Delete ${what}`}
+                            title="Delete"
+                            className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--down)]"
+                            onClick={() => setDeleteTarget(editable)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
                       )}
-                      <button
-                        aria-label="Delete entry"
-                        title="Delete"
-                        className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--down)]"
-                        onClick={() =>
-                          purchase ? setDeletePurchaseTarget(purchase) : setDeleteTradeTarget(tx)
-                        }
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
                     </div>
                   </TableCell>
                 </TableRow>
@@ -531,87 +365,21 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
       </Card>
 
       <AddHoldingDialog open={addOpen} onClose={() => setAddOpen(false)} />
-      <CashFlowDialog
-        open={addCashOpen}
-        onClose={() => setAddCashOpen(false)}
-        onSuccess={refresh}
-      />
-      <Dialog open={importHelp} onOpenChange={setImportHelp}>
-        <DialogContent className="max-w-md border-hairline bg-[var(--surface-card)] text-text-strong">
-          <DialogHeader>
-            <DialogTitle>Import from CSV</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3 text-sm leading-relaxed text-text-body">
-            <p>
-              This reads the file you get from Export in a Yahoo Finance portfolio. Other files work
-              if the first row has these column names:
-            </p>
-            <ul className="space-y-1.5 text-text-muted">
-              {[
-                ["Symbol", "VOD.L, AAPL"],
-                ["Transaction Type", "BUY or SELL"],
-                ["Trade Date", "20261223"],
-                ["Purchase Price", "pence for London shares, dollars for US ones"],
-                ["Quantity", "number of units"],
-              ].map(([name, example]) => (
-                <li key={name}>
-                  <span className="font-medium text-text-strong">{name}</span>: {example}
-                </li>
-              ))}
-            </ul>
-            <p>You&rsquo;ll see every row before anything is saved.</p>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="ghost" onClick={() => setImportHelp(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => {
-                setImportHelp(false);
-                fileInputRef.current?.click();
-              }}
-            >
-              Choose file
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <ImportCSVDialog
-        rows={importRows}
-        skipped={importSkipped}
-        onClose={() => setImportRows(null)}
-        onSuccess={refresh}
-      />
-      <DeleteFlowDialog
-        target={deleteFlowTarget}
-        onClose={() => setDeleteFlowTarget(null)}
-        onDeleted={refresh}
-      />
-      <EditPurchaseDialog target={editTarget} onClose={() => setEditTarget(null)} />
-      <DeletePurchaseDialog
-        target={deletePurchaseTarget}
-        onClose={() => setDeletePurchaseTarget(null)}
-      />
-      <DeleteTradeDialog
-        target={deleteTradeTarget}
-        onClose={() => setDeleteTradeTarget(null)}
-        onDeleted={refresh}
-      />
+      <CashFlowDialog type={addCashOpen ? "deposit" : null} onClose={() => setAddCashOpen(false)} />
+      <ImportCSVDialog open={importOpen} onClose={() => setImportOpen(false)} />
+      <DeleteFlowDialog target={deleteFlowTarget} onClose={() => setDeleteFlowTarget(null)} />
+      <EditTradeDialog target={editTarget} onClose={() => setEditTarget(null)} />
+      <DeleteTradeDialog target={deleteTarget} onClose={() => setDeleteTarget(null)} />
     </>
   );
 }
 
 // ─── Cash tab ─────────────────────────────────────────────────────────────────
 
-function CashTab({ refresh }: { refresh: () => void }) {
+function CashTab() {
   const { data } = useQuery({
     queryKey: ["cash-flows"],
     queryFn: () => getCashFlows(),
-  });
-
-  const { data: tradeRows = [] } = useQuery({
-    queryKey: ["trades"],
-    queryFn: () => getTrades(),
   });
 
   const flows = data?.flows ?? [];
@@ -619,17 +387,9 @@ function CashTab({ refresh }: { refresh: () => void }) {
 
   const [setBalanceOpen, setSetBalanceOpen] = useState(false);
 
-  // Include both manual cash-flow entries and spreadsheet-imported deposit trades
-  const depositFlowTotal = flows
-    .filter((f) => f.type === "deposit")
-    .reduce((s, f) => s + f.amountGBP, 0);
-  const depositTradeTotal = tradeRows
-    .filter((t) => t.type === "deposit")
-    .reduce((s, t) => s + t.amountGBP, 0);
-  const totalDeposited = depositFlowTotal + depositTradeTotal;
-  const depositCount =
-    flows.filter((f) => f.type === "deposit").length +
-    tradeRows.filter((t) => t.type === "deposit").length;
+  const deposits = flows.filter((f) => f.type === "deposit");
+  const totalDeposited = deposits.reduce((s, f) => s + f.amountGBP, 0);
+  const depositCount = deposits.length;
 
   const totalWithdrawn = flows
     .filter((f) => f.type === "withdrawal")
@@ -681,7 +441,6 @@ function CashTab({ refresh }: { refresh: () => void }) {
         open={setBalanceOpen}
         currentBalance={cashGBP}
         onClose={() => setSetBalanceOpen(false)}
-        onSuccess={refresh}
       />
     </>
   );
@@ -699,532 +458,5 @@ function StatCard({ label, value, tone }: { label: string; value: string; tone?:
         {value}
       </span>
     </div>
-  );
-}
-
-// ─── Import CSV dialog ────────────────────────────────────────────────────────
-
-const KIND_STYLE: Record<CsvRow["kind"], { label: string; cls: string }> = {
-  BUY: { label: "Buy", cls: "bg-[var(--up)]/15 text-[var(--up)]" },
-  SELL: { label: "Sell", cls: "bg-[var(--down)]/15 text-[var(--down)]" },
-  DEPOSIT: { label: "Deposit", cls: "bg-[var(--info)]/15 text-[var(--info)]" },
-  FEE: { label: "Fee", cls: "bg-[#c98f5a]/10 text-[#c98f5a]" },
-};
-
-function ImportCSVDialog({
-  rows,
-  skipped,
-  onClose,
-  onSuccess,
-}: {
-  rows: CsvRow[] | null;
-  skipped: number;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<{ imported: number; errors: number } | null>(null);
-
-  useEffect(() => {
-    if (!rows) setResult(null);
-  }, [rows]);
-
-  const handleImport = async () => {
-    if (!rows) return;
-    setLoading(true);
-    let imported = 0,
-      errors = 0;
-    for (const row of rows) {
-      try {
-        if (row.kind === "BUY") {
-          const isFund = row.ticker.startsWith("0P");
-          await addHolding({
-            data: {
-              ticker: row.ticker,
-              units: row.units,
-              price: row.price,
-              dateBought: row.date,
-              bucket: isFund ? "Fund" : "Stock",
-              allocTarget: 0,
-              deductCash: true,
-            },
-          });
-        } else if (row.kind === "SELL") {
-          const sellPrice = row.price > 0 ? row.price : 1;
-          await sellUnits({
-            data: { ticker: row.ticker, units: row.units, price: sellPrice, date: row.date },
-          });
-        } else if (row.kind === "DEPOSIT") {
-          await updateCash({ data: { delta: row.amount } });
-          await addTrade({ data: { type: "deposit", amountGBP: row.amount, date: row.date } });
-        } else if (row.kind === "FEE") {
-          await updateCash({ data: { delta: -row.amount } });
-          await addTrade({ data: { type: "fee", amountGBP: row.amount, date: row.date } });
-        }
-        imported++;
-      } catch {
-        errors++;
-      }
-    }
-    setResult({ imported, errors });
-    setLoading(false);
-    onSuccess();
-  };
-
-  const handleClose = () => {
-    setResult(null);
-    onClose();
-  };
-
-  const counts = rows
-    ? Object.fromEntries(
-        (["BUY", "SELL", "DEPOSIT", "FEE"] as const).map((k) => [
-          k,
-          rows.filter((r) => r.kind === k).length,
-        ]),
-      )
-    : null;
-
-  return (
-    <Dialog open={rows !== null} onOpenChange={(o) => !o && handleClose()}>
-      <DialogContent className="max-w-lg border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle>Import from CSV</DialogTitle>
-        </DialogHeader>
-        {result ? (
-          <div className="py-2 text-sm text-text-muted">
-            <span className="font-semibold text-[var(--up)]">{result.imported}</span> row
-            {result.imported !== 1 ? "s" : ""} imported successfully.
-            {result.errors > 0 && (
-              <>
-                {" "}
-                <span className="font-semibold text-[var(--down)]">{result.errors}</span> failed.
-              </>
-            )}
-          </div>
-        ) : rows && rows.length === 0 ? (
-          <p className="py-2 text-sm text-text-muted">
-            No valid transactions found in this file.
-            {skipped > 0 && ` (${skipped} rows were unrecognised or malformed.)`}
-          </p>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-2 text-xs">
-              {(["BUY", "SELL", "DEPOSIT", "FEE"] as const).map((k) =>
-                counts && counts[k] > 0 ? (
-                  <span
-                    key={k}
-                    className={`rounded-full px-2.5 py-0.5 font-semibold ${KIND_STYLE[k].cls}`}
-                  >
-                    {counts[k]} {KIND_STYLE[k].label}
-                  </span>
-                ) : null,
-              )}
-              {skipped > 0 && (
-                <span className="rounded-full bg-[var(--surface-elevated)] px-2.5 py-0.5 text-text-muted">
-                  {skipped} skipped
-                </span>
-              )}
-            </div>
-            <div className="max-h-72 overflow-auto rounded-sm border border-hairline">
-              <Table>
-                <TableHeader className="sticky top-0">
-                  <TableRow>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Ticker / Description</TableHead>
-                    <TableHead className="text-right">Units / Amount</TableHead>
-                    <TableHead className="text-right">Price</TableHead>
-                    <TableHead>Date</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(rows ?? []).map((r, i) => {
-                    const style = KIND_STYLE[r.kind];
-                    return (
-                      <TableRow key={i}>
-                        <TableCell>
-                          <span
-                            className={`rounded-sm px-1.5 py-0.5 text-xs font-semibold ${style.cls}`}
-                          >
-                            {style.label}
-                          </span>
-                        </TableCell>
-                        <TableCell className="font-mono font-medium text-[var(--text-strong)]">
-                          {r.kind === "BUY" || r.kind === "SELL"
-                            ? r.ticker
-                            : r.kind === "DEPOSIT"
-                              ? "Cash deposit"
-                              : "Fee / charge"}
-                        </TableCell>
-                        <TableNumericCell>
-                          {r.kind === "BUY" || r.kind === "SELL"
-                            ? r.units
-                            : `£${r.amount.toFixed(2)}`}
-                        </TableNumericCell>
-                        <TableNumericCell className="text-text-muted">
-                          {r.kind === "BUY" ? r.price.toFixed(2) : "—"}
-                        </TableNumericCell>
-                        <TableCell className="text-text-muted">{r.date}</TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-        )}
-        <DialogFooter>
-          <Button variant="ghost" className="text-text-muted" onClick={handleClose}>
-            {result ? "Close" : "Cancel"}
-          </Button>
-          {!result && (rows?.length ?? 0) > 0 && (
-            <Button onClick={handleImport} disabled={loading}>
-              {loading
-                ? "Importing…"
-                : `Import ${rows?.length} row${(rows?.length ?? 0) !== 1 ? "s" : ""}`}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ─── Cash flow dialog ─────────────────────────────────────────────────────────
-
-function CashFlowDialog({
-  open,
-  onClose,
-  onSuccess,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [type, setType] = useState<"deposit" | "withdrawal">("deposit");
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
-  const [error, setError] = useState("");
-
-  const { mutate, isPending } = useMutation({
-    mutationFn: (vars: {
-      type: "deposit" | "withdrawal";
-      amountGBP: number;
-      note: string;
-      date: string;
-    }) => addCashFlow({ data: vars }),
-    onSuccess: () => {
-      onSuccess();
-      handleClose();
-    },
-    onError: () => setError("Failed to save. Please try again."),
-  });
-
-  const reset = () => {
-    setType("deposit");
-    setAmount("");
-    setNote("");
-    setDate(new Date().toISOString().split("T")[0]);
-    setError("");
-  };
-  const handleClose = () => {
-    reset();
-    onClose();
-  };
-
-  const handleSubmit = () => {
-    const a = parseFloat(amount);
-    if (!isFinite(a) || a <= 0) {
-      setError("Enter a valid positive amount.");
-      return;
-    }
-    if (!date) {
-      setError("Enter a valid date.");
-      return;
-    }
-    setError("");
-    mutate({ type, amountGBP: a, note: note.trim(), date });
-  };
-
-  const isDeposit = type === "deposit";
-  const accent = isDeposit ? "var(--up)" : "var(--down)";
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
-      <DialogContent className="max-w-sm border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle>Add Cash</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <div className="flex rounded-lg border border-hairline p-1">
-            <button
-              type="button"
-              onClick={() => setType("deposit")}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-all ${
-                isDeposit
-                  ? "bg-[var(--up)]/15 text-[var(--up)]"
-                  : "text-text-muted hover:text-text-body"
-              }`}
-            >
-              <ArrowDownCircle className="h-3.5 w-3.5" />
-              Deposit
-            </button>
-            <button
-              type="button"
-              onClick={() => setType("withdrawal")}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-all ${
-                !isDeposit
-                  ? "bg-[var(--down)]/15 text-[var(--down)]"
-                  : "text-text-muted hover:text-text-body"
-              }`}
-            >
-              <ArrowUpCircle className="h-3.5 w-3.5" />
-              Withdraw
-            </button>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Amount (£)</label>
-            <Input
-              type="number"
-              min="0.01"
-              step="0.01"
-              placeholder="e.g. 500.00"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Date</label>
-            <Input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">
-              Note <span className="text-text-muted/60">(optional)</span>
-            </label>
-            <Input
-              placeholder="e.g. Monthly savings"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          {error && <p className="text-xs text-[var(--down)]">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button
-            variant="ghost"
-            className="text-text-muted"
-            onClick={handleClose}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleSubmit}
-            disabled={isPending}
-            style={{ backgroundColor: accent, color: "var(--canvas)" }}
-          >
-            {isPending ? "Saving…" : isDeposit ? "Deposit" : "Withdraw"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ─── Set balance dialog ───────────────────────────────────────────────────────
-
-function SetBalanceDialog({
-  open,
-  currentBalance,
-  onClose,
-  onSuccess,
-}: {
-  open: boolean;
-  currentBalance: number;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [amount, setAmount] = useState(currentBalance.toFixed(2));
-  const [error, setError] = useState("");
-
-  const { mutate, isPending } = useMutation({
-    mutationFn: (amountGBP: number) => setCashBalance({ data: { amountGBP } }),
-    onSuccess: () => {
-      onSuccess();
-      onClose();
-    },
-    onError: () => setError("Failed to update balance."),
-  });
-
-  const handleSubmit = () => {
-    const a = parseFloat(amount);
-    if (!isFinite(a)) {
-      setError("Enter a valid amount.");
-      return;
-    }
-    setError("");
-    mutate(a);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle>Set cash balance</DialogTitle>
-        </DialogHeader>
-        <p className="text-xs text-text-muted">
-          Override the current balance directly. Use this to correct the balance after importing
-          historical holdings.
-        </p>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">
-              New balance (£)
-            </label>
-            <Input
-              type="number"
-              step="0.01"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-              autoFocus
-            />
-          </div>
-          {error && <p className="text-xs text-[var(--down)]">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button
-            variant="ghost"
-            className="text-text-muted"
-            onClick={onClose}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button onClick={handleSubmit} disabled={isPending}>
-            {isPending ? "Saving…" : "Set balance"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ─── Delete cash flow dialog ──────────────────────────────────────────────────
-
-function DeleteFlowDialog({
-  target,
-  onClose,
-  onDeleted,
-}: {
-  target: Flow | null;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const { mutate, isPending } = useMutation({
-    mutationFn: (id: number) => deleteCashFlow({ data: { id } }),
-    onSuccess: () => {
-      onDeleted();
-      onClose();
-    },
-  });
-
-  return (
-    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this transaction?</AlertDialogTitle>
-          <AlertDialogDescription className="text-text-muted">
-            This will reverse the{" "}
-            <span className="font-semibold text-text-strong">
-              {target ? fmtGBP(target.amountGBP) : ""}
-            </span>{" "}
-            {target?.type} from{" "}
-            <span className="font-semibold text-text-strong">{target?.date}</span> and update your
-            cash balance.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel
-            onClick={onClose}
-            className="border-hairline bg-transparent text-text-muted hover:bg-canvas sm:mt-0"
-          >
-            Cancel
-          </AlertDialogCancel>
-          <Button
-            variant="destructive"
-            onClick={() => target && mutate(target.id)}
-            disabled={isPending}
-          >
-            {isPending ? "Deleting…" : "Delete"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-// ─── Delete trade dialog ──────────────────────────────────────────────────────
-
-function DeleteTradeDialog({
-  target,
-  onClose,
-  onDeleted,
-}: {
-  target: TradeRow | null;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const { mutate, isPending } = useMutation({
-    mutationFn: (id: number) => deleteTrade({ data: { id } }),
-    onSuccess: () => {
-      onDeleted();
-      onClose();
-    },
-  });
-
-  return (
-    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this record?</AlertDialogTitle>
-          <AlertDialogDescription className="text-text-muted">
-            Remove the <span className="font-semibold text-text-strong">{target?.type}</span> of{" "}
-            <span className="font-semibold text-text-strong">{fmtGBP(target?.amountGBP ?? 0)}</span>{" "}
-            on{" "}
-            <span className="font-semibold text-text-strong">
-              {target ? fmtDate(target.date) : ""}
-            </span>{" "}
-            from this list. Your holdings and cash stay as they are
-            {target?.type === "buy" && ", because some or all of it has been sold or removed since"}
-            .
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel
-            onClick={onClose}
-            className="border-hairline bg-transparent text-text-muted hover:bg-canvas sm:mt-0"
-          >
-            Cancel
-          </AlertDialogCancel>
-          <Button
-            variant="destructive"
-            onClick={() => target && mutate(target.id)}
-            disabled={isPending}
-          >
-            {isPending ? "Deleting…" : "Delete"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

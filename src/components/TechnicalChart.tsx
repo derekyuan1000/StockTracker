@@ -629,7 +629,7 @@ export function TechnicalChart({
             className={`flex items-center justify-center text-sm text-text-muted${isFullscreen ? " flex-1" : ""}`}
             style={isFullscreen ? undefined : { height: 500 }}
           >
-            No data available for this range.
+            Nothing to show. Check the ticker, or try another period.
           </div>
         ) : (
           <div className={bodyRowCls}>

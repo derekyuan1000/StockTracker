@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { userSettings } from "@/server/db/schema";
-import { getFxRate } from "@/server/market/fx";
+import { findFxRate } from "@/server/market/fx";
 import type { z } from "zod";
 import type { UpdateSettingsSchema } from "@stocktracker/api-contracts";
 
@@ -37,8 +37,8 @@ export async function getSettings(userId: string): Promise<UserSettings> {
 
   const displayCurrency = row?.displayCurrency ?? DEFAULT_SETTINGS.displayCurrency;
   // GBP→display factor is the inverse of the native→GBP rate. GBP itself is 1.
-  const nativeToGBP = await getFxRate(displayCurrency);
-  const gbpToDisplay = nativeToGBP > 0 ? 1 / nativeToGBP : 1;
+  const nativeToGBP = await findFxRate(displayCurrency);
+  const gbpToDisplay = nativeToGBP ? 1 / nativeToGBP : 1;
 
   if (!row) return { ...DEFAULT_SETTINGS, displayCurrency, gbpToDisplay };
   return {
@@ -53,11 +53,12 @@ export async function getSettings(userId: string): Promise<UserSettings> {
 // ─── updateSettings ───────────────────────────────────────────────────────────
 
 export async function updateSettings(userId: string, data: z.infer<typeof UpdateSettingsSchema>) {
+  const set = { ...data, ...(data.theme && { themeChosen: true }), updatedAt: new Date() };
   await db
     .insert(userSettings)
-    .values({ userId, ...DEFAULT_SETTINGS, ...data, updatedAt: new Date() })
+    .values({ userId, ...DEFAULT_SETTINGS, ...set })
     .onConflictDoUpdate({
       target: userSettings.userId,
-      set: { ...data, updatedAt: new Date() },
+      set,
     });
 }
