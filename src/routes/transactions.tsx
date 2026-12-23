@@ -1,15 +1,14 @@
-import { toast } from "sonner";
 import { createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Download, Pencil, PlusCircle, Trash2, Upload } from "lucide-react";
 import { TradeChip } from "@/components/TradeChip";
 import { AppShell } from "@/components/AppShell";
-import { AddHoldingDialog, useRefreshPortfolio } from "@/components/HoldingDialogs";
+import { AddHoldingDialog } from "@/components/HoldingDialogs";
 import {
-  DeletePurchaseDialog,
-  EditPurchaseDialog,
-  type Purchase,
+  DeleteTradeDialog,
+  type EditableTrade,
+  EditTradeDialog,
 } from "@/components/PurchaseDialogs";
 import {
   CashFlowDialog,
@@ -18,7 +17,7 @@ import {
   SetBalanceDialog,
 } from "@/components/CashDialogs";
 import { ImportCSVDialog } from "@/components/ImportCSVDialog";
-import { deleteTrade, getCashFlows, getTrades, getTransactions } from "@/fns/holdings";
+import { getCashFlows, getTrades, getTransactions } from "@/fns/holdings";
 import {
   dirClass,
   fmtDate,
@@ -40,15 +39,6 @@ import {
   TableCell,
   TableNumericCell,
 } from "@/components/ui/table";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 
 export const Route = createFileRoute("/transactions")({
   loader: ({ context: { queryClient } }) =>
@@ -143,10 +133,7 @@ function TransactionsPage() {
 
 // ─── Transactions tab ─────────────────────────────────────────────────────────
 
-type TradeRow = Awaited<ReturnType<typeof getTrades>>[number];
-
 function TransactionsTab() {
-  const refresh = useRefreshPortfolio();
   const { data: transactions = [] } = useQuery({
     queryKey: ["transactions"],
     queryFn: () => getTransactions(),
@@ -163,9 +150,8 @@ function TransactionsTab() {
     queryFn: () => getTrades(),
   });
 
-  const [deleteTradeTarget, setDeleteTradeTarget] = useState<TradeRow | null>(null);
-  const [editTarget, setEditTarget] = useState<Purchase | null>(null);
-  const [deletePurchaseTarget, setDeletePurchaseTarget] = useState<Purchase | null>(null);
+  const [editTarget, setEditTarget] = useState<EditableTrade | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EditableTrade | null>(null);
   const [deleteFlowTarget, setDeleteFlowTarget] = useState<Flow | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addCashOpen, setAddCashOpen] = useState(false);
@@ -309,9 +295,10 @@ function TransactionsTab() {
               const isBuy = tx.type === "buy";
               const isSell = tx.type === "sell";
               const isStockTx = isBuy || isSell;
-              const { purchaseId } = tx;
               const currency = tx.currency ?? tradeCurrency(tx);
-              const purchase: Purchase | null = purchaseId ? { ...tx, purchaseId, currency } : null;
+              const editable: EditableTrade | null =
+                tx.type === "buy" || tx.type === "sell" ? { ...tx, type: tx.type, currency } : null;
+              const what = `${tx.name} ${isSell ? "sale" : "purchase"}, ${fmtDate(tx.date)}`;
               return (
                 <TableRow key={row.key}>
                   <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">
@@ -348,26 +335,26 @@ function TransactionsTab() {
                   </TableNumericCell>
                   <TableCell className="pr-4 text-right">
                     <div className="flex items-center justify-end">
-                      {purchase && (
-                        <button
-                          aria-label={`Edit ${tx.name} purchase`}
-                          title="Edit"
-                          className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-text-strong"
-                          onClick={() => setEditTarget(purchase)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
+                      {editable && (
+                        <>
+                          <button
+                            aria-label={`Edit ${what}`}
+                            title="Edit"
+                            className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-text-strong"
+                            onClick={() => setEditTarget(editable)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            aria-label={`Delete ${what}`}
+                            title="Delete"
+                            className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--down)]"
+                            onClick={() => setDeleteTarget(editable)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
                       )}
-                      <button
-                        aria-label="Delete entry"
-                        title="Delete"
-                        className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--down)]"
-                        onClick={() =>
-                          purchase ? setDeletePurchaseTarget(purchase) : setDeleteTradeTarget(tx)
-                        }
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
                     </div>
                   </TableCell>
                 </TableRow>
@@ -381,16 +368,8 @@ function TransactionsTab() {
       <CashFlowDialog type={addCashOpen ? "deposit" : null} onClose={() => setAddCashOpen(false)} />
       <ImportCSVDialog open={importOpen} onClose={() => setImportOpen(false)} />
       <DeleteFlowDialog target={deleteFlowTarget} onClose={() => setDeleteFlowTarget(null)} />
-      <EditPurchaseDialog target={editTarget} onClose={() => setEditTarget(null)} />
-      <DeletePurchaseDialog
-        target={deletePurchaseTarget}
-        onClose={() => setDeletePurchaseTarget(null)}
-      />
-      <DeleteTradeDialog
-        target={deleteTradeTarget}
-        onClose={() => setDeleteTradeTarget(null)}
-        onDeleted={refresh}
-      />
+      <EditTradeDialog target={editTarget} onClose={() => setEditTarget(null)} />
+      <DeleteTradeDialog target={deleteTarget} onClose={() => setDeleteTarget(null)} />
     </>
   );
 }
@@ -479,62 +458,5 @@ function StatCard({ label, value, tone }: { label: string; value: string; tone?:
         {value}
       </span>
     </div>
-  );
-}
-
-// ─── Delete trade dialog ──────────────────────────────────────────────────────
-
-function DeleteTradeDialog({
-  target,
-  onClose,
-  onDeleted,
-}: {
-  target: TradeRow | null;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const { mutate, isPending } = useMutation({
-    mutationFn: (id: number) => deleteTrade({ data: { id } }),
-    onError: () => toast.error("That didn't work. Please try again."),
-    onSuccess: () => {
-      onDeleted();
-      onClose();
-    },
-  });
-
-  return (
-    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this record?</AlertDialogTitle>
-          <AlertDialogDescription className="text-text-muted">
-            Remove the <span className="font-semibold text-text-strong">{target?.type}</span> of{" "}
-            <span className="font-semibold text-text-strong">{fmtGBP(target?.amountGBP ?? 0)}</span>{" "}
-            on{" "}
-            <span className="font-semibold text-text-strong">
-              {target ? fmtDate(target.date) : ""}
-            </span>{" "}
-            from this list. Your holdings and cash stay as they are
-            {target?.type === "buy" && ", because some or all of it has been sold or removed since"}
-            .
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel
-            onClick={onClose}
-            className="border-hairline bg-transparent text-text-muted hover:bg-canvas sm:mt-0"
-          >
-            Cancel
-          </AlertDialogCancel>
-          <Button
-            variant="destructive"
-            onClick={() => target && mutate(target.id)}
-            disabled={isPending}
-          >
-            {isPending ? "Deleting…" : "Delete"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

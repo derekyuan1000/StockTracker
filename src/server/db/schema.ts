@@ -147,6 +147,8 @@ export const userSettings = sqliteTable("user_settings", {
   theme: text("theme", { enum: ["dark", "light", "system"] })
     .notNull()
     .default("dark"),
+  // Whether they picked the theme themselves. Until then each device keeps its own.
+  themeChosen: integer("theme_chosen", { mode: "boolean" }).notNull().default(false),
   onboarded: integer("onboarded", { mode: "boolean" }).notNull().default(false),
   // Display/base currency for portfolio totals (ISO code). Display-only: all
   // stored math stays in GBP, this just re-denominates values at render.

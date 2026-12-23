@@ -99,6 +99,7 @@ export const holdingsRoutes: RouteEntry[] = [
         price: b.price,
         date: b.date,
         adjustCashBalance: b.adjustCash,
+        ownCurrency: true,
       });
     },
   },

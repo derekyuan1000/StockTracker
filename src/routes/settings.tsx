@@ -6,6 +6,7 @@ import { ConnectedApps } from "@/components/ConnectedApps";
 import { useSession } from "@/lib/auth-client";
 import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
+import { useChooseTheme } from "@/lib/account-theme";
 import { getSettings, updateSettings, type UserSettings } from "@/fns/settings";
 import type { Theme } from "@/components/ThemeProvider";
 
@@ -122,7 +123,8 @@ const DEFAULT_RANGES = ["1D", "5D", "15D", "1M", "6M", "YTD", "1Y", "All"] as co
 
 function SettingsPage() {
   const qc = useQueryClient();
-  const { theme, setTheme } = useTheme();
+  const { theme } = useTheme();
+  const chooseTheme = useChooseTheme();
   const { data: session } = useSession();
 
   const [compactMode, setCompactMode] = useLocalSetting("st-compact", false);
@@ -208,8 +210,7 @@ function SettingsPage() {
                   disabled={saving}
                   aria-pressed={theme === t.value}
                   onClick={() => {
-                    setTheme(t.value);
-                    save({ theme: t.value });
+                    chooseTheme(t.value);
                   }}
                   className={`rounded-md border px-4 py-3 text-left transition-colors ${
                     theme === t.value

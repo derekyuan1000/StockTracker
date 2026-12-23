@@ -23,16 +23,17 @@ import {
 import { Input } from "@/components/ui/input";
 import { undoAppChange } from "@/fns/connections";
 import {
-  correctPurchase,
+  correctTransaction,
   getCashFlows,
   getHoldingCost,
   removeHolding,
-  removePurchase,
+  removeTransaction,
 } from "@/fns/holdings";
 import { fmtDate, fmtGBP, fmtPrice, fmtUnits, localToday, priceUnit } from "@/lib/format";
 
-export type Purchase = {
-  purchaseId: number;
+export type EditableTrade = {
+  id: number;
+  type: "buy" | "sell";
   ticker: string;
   name: string;
   units: number;
@@ -40,8 +41,10 @@ export type Purchase = {
   amountGBP: number;
   date: string;
   currency: string;
-  /** Null for ones saved before we asked. */
+  /** Null for sales, and for purchases saved before we asked. */
   paidFromCash: boolean | null;
+  /** False when changing it can't change what's owned, only the list. */
+  linked: boolean;
 };
 
 /** Says a change was saved, with a button to take it back. */
@@ -87,7 +90,7 @@ export function useCashFix(change: number, paidFromCash: boolean | null) {
         <span>
           {change > 0 ? "Put " : "Take "}
           <span className="num font-medium">{fmtGBP(Math.abs(change))}</span>
-          {change > 0 ? " back into my cash balance" : " more from my cash balance"}
+          {change > 0 ? " into my cash balance" : " from my cash balance"}
           <span className="block text-text-muted">
             {moveCash
               ? `It goes from ${fmtGBP(cash)} to ${fmtGBP(cash + change)}.`
@@ -101,11 +104,11 @@ export function useCashFix(change: number, paidFromCash: boolean | null) {
 
 // ─── Edit ────────────────────────────────────────────────────────────────────
 
-export function EditPurchaseDialog({
+export function EditTradeDialog({
   target,
   onClose,
 }: {
-  target: Purchase | null;
+  target: EditableTrade | null;
   onClose: () => void;
 }) {
   return (
@@ -117,16 +120,27 @@ export function EditPurchaseDialog({
         {target && (
           <>
             <DialogHeader>
-              <DialogTitle className="pr-6">Edit purchase</DialogTitle>
+              <DialogTitle className="pr-6">
+                Edit {target.type === "buy" ? "purchase" : "sale"}
+              </DialogTitle>
               <DialogDescription>
                 {target.name}, {target.ticker}
               </DialogDescription>
             </DialogHeader>
-            <EditForm key={target.purchaseId} target={target} onClose={onClose} />
+            <EditForm key={target.id} target={target} onClose={onClose} />
           </>
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ListOnly() {
+  return (
+    <p className="text-left text-[13px] text-text-muted">
+      Your other records for this share don&rsquo;t add up to what you hold. This only changes the
+      list. Your holdings and cash stay the same.
+    </p>
   );
 }
 
@@ -135,7 +149,7 @@ const stay = (e: Event) => e.preventDefault();
 const inputCls = "border-hairline bg-canvas text-text-strong";
 const today = localToday;
 
-function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }) {
+function EditForm({ target, onClose }: { target: EditableTrade; onClose: () => void }) {
   const saved = useSavedToast();
   const shownPrice = String(Number(target.price.toFixed(4)));
   const [units, setUnits] = useState(String(target.units));
@@ -152,8 +166,9 @@ function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }
   const newPrice = price === shownPrice ? target.price : parseFloat(price);
   const rate = target.amountGBP / (target.units * target.price);
   const total = u * newPrice * rate;
+  const more = total > 0 ? total - target.amountGBP : 0;
   const { moveCash, control } = useCashFix(
-    total > 0 ? target.amountGBP - total : 0,
+    target.type === "sell" ? more : -more,
     target.paidFromCash,
   );
 
@@ -172,17 +187,17 @@ function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }
     busy.current = true;
     setSaving(true);
     try {
-      const { problem, changeId } = await correctPurchase({
+      const { problem, changeId } = await correctTransaction({
         data: {
-          purchaseId: target.purchaseId,
+          transactionId: target.id,
           units: u,
           date,
           ...(newPrice !== target.price ? { price: newPrice, priceCurrency: target.currency } : {}),
-          adjustCashBalance: moveCash,
+          adjustCashBalance: moveCash && target.linked,
         },
       });
       if (problem || !changeId) return setErrors({ form: problem ?? undefined });
-      saved("Purchase changed", changeId);
+      saved(target.type === "buy" ? "Purchase changed" : "Sale changed", changeId);
       onClose();
     } catch {
       setErrors({ form: "That didn't save. Please try again." });
@@ -224,7 +239,7 @@ function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }
               />
             )}
           </Field>
-          <Field label="Date bought" error={errors.date}>
+          <Field label={target.type === "buy" ? "Date bought" : "Date sold"} error={errors.date}>
             {(f) => (
               <Input
                 {...f}
@@ -237,7 +252,7 @@ function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }
             )}
           </Field>
         </div>
-        {control}
+        {target.linked ? control : <ListOnly />}
         {errors.form && (
           <p role="alert" className="text-[13px] text-[var(--down)]">
             {errors.form}
@@ -258,36 +273,41 @@ function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }
 
 // ─── Delete ──────────────────────────────────────────────────────────────────
 
-export function DeletePurchaseDialog({
+export function DeleteTradeDialog({
   target,
   onClose,
 }: {
-  target: Purchase | null;
+  target: EditableTrade | null;
   onClose: () => void;
 }) {
   return (
     <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        {target && <DeleteBody key={target.purchaseId} target={target} onClose={onClose} />}
+        {target && <DeleteBody key={target.id} target={target} onClose={onClose} />}
       </AlertDialogContent>
     </AlertDialog>
   );
 }
 
-function DeleteBody({ target, onClose }: { target: Purchase; onClose: () => void }) {
+function DeleteBody({ target, onClose }: { target: EditableTrade; onClose: () => void }) {
   const saved = useSavedToast();
   const [saving, setSaving] = useState(false);
-  const { moveCash, control } = useCashFix(target.amountGBP, target.paidFromCash);
+  const [problem, setProblem] = useState<string | null>(null);
+  const { moveCash, control } = useCashFix(
+    target.type === "buy" ? target.amountGBP : -target.amountGBP,
+    target.paidFromCash,
+  );
 
   async function handleDelete() {
     if (saving) return;
     setSaving(true);
     try {
-      const { problem, changeId } = await removePurchase({
-        data: { purchaseId: target.purchaseId, returnToCashBalance: moveCash },
+      const result = await removeTransaction({
+        data: { transactionId: target.id, adjustCashBalance: moveCash && target.linked },
       });
-      if (problem || !changeId) return void toast.error(problem);
-      saved("Purchase deleted", changeId);
+      if (result.problem || !result.changeId) return setProblem(result.problem ?? null);
+      const { changeId } = result;
+      saved(target.type === "buy" ? "Purchase deleted" : "Sale deleted", changeId);
       onClose();
     } catch {
       toast.error("That didn't work. Please try again.");
@@ -299,13 +319,24 @@ function DeleteBody({ target, onClose }: { target: Purchase; onClose: () => void
   return (
     <>
       <AlertDialogHeader>
-        <AlertDialogTitle>Delete this purchase?</AlertDialogTitle>
+        <AlertDialogTitle>
+          Delete this {target.type === "buy" ? "purchase" : "sale"}?
+        </AlertDialogTitle>
         <AlertDialogDescription className="leading-relaxed text-text-muted">
-          {fmtUnits(target.units)} {target.name} at {fmtPrice(target.price, target.currency)},
-          bought {fmtDate(target.date)}. The units come out of your holdings too.
+          {fmtUnits(target.units)} {target.name} at {fmtPrice(target.price, target.currency)},{" "}
+          {target.type === "buy" ? "bought" : "sold"} {fmtDate(target.date)}.
+          {target.linked &&
+            (target.type === "buy"
+              ? " The units come out of your holdings too."
+              : " The units go back into your holdings.")}
         </AlertDialogDescription>
       </AlertDialogHeader>
-      {control}
+      {target.linked ? control : <ListOnly />}
+      {problem && (
+        <p role="alert" className="text-left text-[13px] text-[var(--down)]">
+          {problem}
+        </p>
+      )}
       <AlertDialogFooter className="gap-2">
         <AlertDialogCancel className="sm:mt-0">Cancel</AlertDialogCancel>
         <Button variant="destructive" onClick={handleDelete} disabled={saving}>

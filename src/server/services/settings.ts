@@ -53,11 +53,12 @@ export async function getSettings(userId: string): Promise<UserSettings> {
 // ─── updateSettings ───────────────────────────────────────────────────────────
 
 export async function updateSettings(userId: string, data: z.infer<typeof UpdateSettingsSchema>) {
+  const set = { ...data, ...(data.theme && { themeChosen: true }), updatedAt: new Date() };
   await db
     .insert(userSettings)
-    .values({ userId, ...DEFAULT_SETTINGS, ...data, updatedAt: new Date() })
+    .values({ userId, ...DEFAULT_SETTINGS, ...set })
     .onConflictDoUpdate({
       target: userSettings.userId,
-      set: { ...data, updatedAt: new Date() },
+      set,
     });
 }

@@ -20,6 +20,7 @@ import {
 import { getPortfolio } from "@/fns/holdings";
 import { useLocked, useSignOut } from "@/lib/access";
 import { useTheme } from "./ThemeProvider";
+import { useChooseTheme } from "@/lib/account-theme";
 
 type NavItem = {
   label: string;
@@ -102,7 +103,8 @@ function score(value: string, search: string, keywords: string[] = []) {
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { resolvedTheme, setTheme } = useTheme();
+  const { resolvedTheme } = useTheme();
+  const chooseTheme = useChooseTheme();
   const { signedOut, isLocked } = useLocked();
   const endSession = useSignOut();
   const { data: portfolio } = useQuery({
@@ -205,7 +207,7 @@ export function CommandPalette() {
           <Command.Item
             value="toggle theme dark light mode"
             onSelect={() => {
-              setTheme(resolvedTheme === "dark" ? "light" : "dark");
+              chooseTheme(resolvedTheme === "dark" ? "light" : "dark");
               setOpen(false);
             }}
             className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm text-text-body transition-colors aria-selected:bg-[var(--brand-periwinkle)]/10 aria-selected:text-text-strong"

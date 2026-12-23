@@ -162,29 +162,6 @@ export const removeHolding = createServerFn({ method: "POST" })
   .validator(parse(z.object({ ticker: Ticker, returnToCashBalance: z.boolean() })))
   .handler(({ data, context }) => save(() => edits.removeHolding(onSite(context.userId), data)));
 
-export const removePurchase = createServerFn({ method: "POST" })
-  .middleware([authMiddleware])
-  .validator(
-    parse(z.object({ purchaseId: z.number().int().positive(), returnToCashBalance: z.boolean() })),
-  )
-  .handler(({ data, context }) => save(() => edits.removePurchase(onSite(context.userId), data)));
-
-export const correctPurchase = createServerFn({ method: "POST" })
-  .middleware([authMiddleware])
-  .validator(
-    parse(
-      z.object({
-        purchaseId: z.number().int().positive(),
-        units: Amount.optional(),
-        price: Amount.optional(),
-        priceCurrency: z.string().max(5).optional(),
-        date: Day.optional(),
-        adjustCashBalance: z.boolean(),
-      }),
-    ),
-  )
-  .handler(({ data, context }) => save(() => edits.correctPurchase(onSite(context.userId), data)));
-
 // ─── Transactions ────────────────────────────────────────────────────────────
 
 export const getTransactions = createServerFn()
@@ -195,10 +172,32 @@ export const getTrades = createServerFn()
   .middleware([authMiddleware])
   .handler(({ context }) => transactions.getTrades(context.userId));
 
-export const deleteTrade = createServerFn({ method: "POST" })
+const TransactionId = z.number().int().positive();
+
+export const correctTransaction = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator(parse(Id))
-  .handler(({ data, context }) => transactions.deleteTrade(context.userId, data.id));
+  .validator(
+    parse(
+      z.object({
+        transactionId: TransactionId,
+        units: Amount.optional(),
+        price: Amount.optional(),
+        priceCurrency: z.string().max(5).optional(),
+        date: Day.optional(),
+        adjustCashBalance: z.boolean(),
+      }),
+    ),
+  )
+  .handler(({ data, context }) =>
+    save(() => edits.correctTransaction(onSite(context.userId), data)),
+  );
+
+export const removeTransaction = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(parse(z.object({ transactionId: TransactionId, adjustCashBalance: z.boolean() })))
+  .handler(({ data, context }) =>
+    save(() => edits.removeTransaction(onSite(context.userId), data)),
+  );
 
 // ─── Notes ───────────────────────────────────────────────────────────────────
 

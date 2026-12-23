@@ -1,8 +1,9 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { holdings, lots, trades } from "@/server/db/schema";
 import { getFxRates } from "@/server/market/fx";
 import { fetchQuote } from "@/server/market/yahoo";
+import { explain } from "./replay";
 import { costInPounds } from "./series";
 
 /** Every purchase still held, with what it cost and what it's worth now. */
@@ -52,7 +53,11 @@ export async function getTransactions(userId: string) {
   );
 }
 
-/** Purchases and sales, newest first. `purchaseId` is set on ones that can still be changed. */
+/**
+ * Purchases and sales, newest first. `purchaseId` is set on purchases none of which has been sold.
+ * `linked` is false when changing a line can't change what's owned, because the lines for that
+ * share don't add up to it.
+ */
 export async function getTrades(userId: string) {
   const [tradeRows, holdingRows, lotRows] = await Promise.all([
     db
@@ -64,14 +69,28 @@ export async function getTrades(userId: string) {
       .select({ ticker: holdings.ticker, name: holdings.name, currency: holdings.currency })
       .from(holdings)
       .where(eq(holdings.userId, userId)),
-    db.select().from(lots).where(eq(lots.userId, userId)).orderBy(desc(lots.id)),
+    db
+      .select()
+      .from(lots)
+      .where(eq(lots.userId, userId))
+      .orderBy(asc(lots.dateBought), asc(lots.id)),
   ]);
   const byTicker = new Map(holdingRows.map((h) => [h.ticker, h]));
+  const known = new Map(
+    [...new Set(tradeRows.map((t) => t.ticker))].map((ticker) => [
+      ticker,
+      explain(
+        tradeRows.filter((t) => t.ticker === ticker),
+        lotRows.filter((l) => l.ticker === ticker),
+      ),
+    ]),
+  );
+  const unmatched = [...lotRows].reverse();
   return tradeRows.map((t) => {
     // The purchase this line recorded, if none of it has been sold since.
     const at =
       t.type === "buy"
-        ? lotRows.findIndex(
+        ? unmatched.findIndex(
             (l) =>
               l.ticker === t.ticker &&
               l.dateBought === t.date &&
@@ -79,14 +98,16 @@ export async function getTrades(userId: string) {
               l.buyPrice === t.price,
           )
         : -1;
-    const lot = at >= 0 ? lotRows.splice(at, 1)[0] : null;
+    const lot = at >= 0 ? unmatched.splice(at, 1)[0] : null;
     const holding = byTicker.get(t.ticker);
+    const story = known.get(t.ticker);
     return {
       ...t,
       name: t.name || holding?.name || t.ticker,
       currency: t.currency ?? holding?.currency ?? null,
       purchaseId: lot?.id ?? null,
-      paidFromCash: lot?.paidFromCash ?? null,
+      paidFromCash: (lot ?? story?.pairs.get(t.id))?.paidFromCash ?? null,
+      linked: lot != null || story != null,
     };
   });
 }

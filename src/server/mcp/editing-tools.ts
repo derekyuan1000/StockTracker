@@ -3,11 +3,13 @@ import { z } from "zod";
 import {
   EditError,
   correctPurchase,
+  correctTransaction,
   recentChanges,
   recordCash,
   recordTrade,
   removeCashEntry,
   removePurchase,
+  removeTransaction,
   saveNotes,
   undoChange,
 } from "./edits";
@@ -155,7 +157,7 @@ export function addEditingTools(server: McpServer, editor: { userId: string; app
     {
       title: "Remove a purchase",
       description:
-        "Deletes a purchase recorded by mistake, and its line in Transactions. If the shares were sold, use record_trades instead. Get purchaseId from list_holdings.",
+        "Deletes a purchase recorded by mistake, and its line in Transactions. If the shares were sold, record the sale with record_trades instead. Get purchaseId from list_holdings.",
       inputSchema: {
         purchaseId: id,
         returnToCashBalance: z
@@ -165,6 +167,48 @@ export function addEditingTools(server: McpServer, editor: { userId: string; app
       annotations: REPLACES,
     },
     (input) => run(() => removePurchase(editor, input)),
+  );
+
+  server.registerTool(
+    "correct_transaction",
+    {
+      title: "Correct a sale or purchase",
+      description:
+        "Fixes the units, price or date of any sale or purchase, including ones partly sold since, and works out holdings and gains again. Get transactionId from list_transactions.",
+      inputSchema: {
+        transactionId: id,
+        units: units.optional(),
+        price: price.optional(),
+        priceCurrency: priceCurrency.optional(),
+        date: day.optional(),
+        adjustCashBalance: z
+          .boolean()
+          .describe(
+            "Whether to move the cash balance by the difference. True only if the trade went through it",
+          ),
+      },
+      annotations: REPLACES,
+    },
+    (input) => run(() => correctTransaction(editor, input)),
+  );
+
+  server.registerTool(
+    "remove_transaction",
+    {
+      title: "Remove a sale or purchase",
+      description:
+        "Deletes a sale or purchase recorded by mistake. Units from a deleted sale go back into the holding. Get transactionId from list_transactions.",
+      inputSchema: {
+        transactionId: id,
+        adjustCashBalance: z
+          .boolean()
+          .describe(
+            "Whether to reverse it in the cash balance. True only if the trade went through it",
+          ),
+      },
+      annotations: REPLACES,
+    },
+    (input) => run(() => removeTransaction(editor, input)),
   );
 
   server.registerTool(

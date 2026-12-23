@@ -192,12 +192,16 @@ export const auth = betterAuth({
       loginPage: "/oauth/login",
       consentPage: "/oauth/consent",
       scopes: [MCP_SCOPE, MCP_WRITE_SCOPE, "offline_access"],
-      validAudiences: [`${baseURL}/mcp`],
+      resources: [`${baseURL}/mcp`],
+      clientRegistrationDefaultResources: [`${baseURL}/mcp`],
+      // Desktop apps come back to an address on the person's own computer.
+      clientRegistrationDefaultApplicationType: "infer",
+      // If a reply gets lost on the way, the app can ask again without being cut off.
+      refreshTokenReuseInterval: 30,
       grantTypes: ["authorization_code", "refresh_token"],
       // MCP apps register themselves the first time they connect.
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
-      silenceWarnings: { oauthAuthServerConfig: true },
     }),
     tanstackStartCookies(),
   ],

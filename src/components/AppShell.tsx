@@ -23,6 +23,7 @@ import { motion } from "framer-motion";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "./ui/button";
 import { useLocked, useSignOut } from "@/lib/access";
+import { useAccountTheme, useChooseTheme } from "@/lib/account-theme";
 import { useSession } from "@/lib/auth-client";
 import { Logo } from "./Logo";
 import { SiteFooter } from "./SiteFooter";
@@ -148,10 +149,11 @@ export function MarketStatus({ onDark }: { onDark: boolean }) {
 }
 
 export function ThemeToggle({ onDark }: { onDark: boolean }) {
-  const { resolvedTheme, setTheme } = useTheme();
+  const { resolvedTheme } = useTheme();
+  const chooseTheme = useChooseTheme();
   return (
     <button
-      onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+      onClick={() => chooseTheme(resolvedTheme === "dark" ? "light" : "dark")}
       aria-label="Toggle theme"
       className={`grid size-8 place-items-center rounded-sm transition-colors ${
         onDark
@@ -416,6 +418,7 @@ export function AppShell({
   fullBleed?: boolean;
 }) {
   useLocalSettingsInit();
+  useAccountTheme();
   const { resolvedTheme } = useTheme();
   const scrolled = useScrolled(60);
   const { data: session } = useSession();

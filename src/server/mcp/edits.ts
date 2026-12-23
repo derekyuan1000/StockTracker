@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, isNull, lt, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { appChanges, cashFlows, holdings, lots, trades } from "@/server/db/schema";
 import { fxRateOn } from "@/server/market/fx";
 import { cashStatements } from "@/server/services/portfolio";
+import { explain, replay, type ReplayTrade } from "@/server/services/replay";
 import { costInPounds } from "@/server/services/series";
 import { fetchCloseOn, fetchFundamentals, fetchQuote, fetchSplits } from "@/server/market/yahoo";
 
@@ -17,7 +18,9 @@ type Holding = typeof holdings.$inferSelect;
 type Lot = typeof lots.$inferSelect;
 type Trade = typeof trades.$inferSelect;
 type Flow = typeof cashFlows.$inferSelect;
-type NewTrade = Omit<Trade, "id" | "createdAt" | "userId">;
+/** Keeps its id when it replaces a line, so the order they were recorded in stays the same. */
+type NewTrade = Omit<Trade, "id" | "createdAt" | "userId"> &
+  Partial<Pick<Trade, "id" | "createdAt">>;
 type NewFlow = Omit<Flow, "id" | "createdAt" | "userId">;
 type State = { holding: Holding | null; lots: Lot[] };
 type Statement = Parameters<typeof db.batch>[0][number];
@@ -142,14 +145,14 @@ async function change(editor: Editor, ticker: string, plan: (state: State) => Pr
           })
           .returning({ id: appChanges.id }),
         ...p.statements,
-        ...detail.addedTrades.map((t) => db.insert(trades).values({ ...t, userId })),
-        ...detail.addedFlows.map((f) => db.insert(cashFlows).values({ ...f, userId })),
         ...detail.removedTrades.map((t) =>
           db.delete(trades).where(and(eq(trades.id, t.id), eq(trades.userId, userId))),
         ),
         ...detail.removedFlows.map((f) =>
           db.delete(cashFlows).where(and(eq(cashFlows.id, f.id), eq(cashFlows.userId, userId))),
         ),
+        ...detail.addedTrades.map((t) => db.insert(trades).values({ ...t, userId })),
+        ...detail.addedFlows.map((f) => db.insert(cashFlows).values({ ...f, userId })),
         ...moveCash(userId, cash, realised),
       ] as unknown as Parameters<typeof db.batch>[0]);
       return {
@@ -519,11 +522,12 @@ export async function correctPurchase(
     priceCurrency?: string;
     date?: string;
     adjustCashBalance: boolean;
+    ownCurrency?: boolean;
   },
 ) {
   const { userId } = editor;
   const lot = await findPurchase(userId, input.purchaseId);
-  if (input.price != null && !input.priceCurrency)
+  if (input.price != null && !input.priceCurrency && !input.ownCurrency)
     throw new EditError("Say which currency the price is in (priceCurrency), for example GBp.");
   const date = input.date ?? lot.dateBought;
   checkDate(date);
@@ -574,7 +578,7 @@ export async function correctPurchase(
       after: { held: true, lots: state.lots.map((l) => (l.id === lot.id ? next : l)) },
       cash: input.adjustCashBalance ? -difference : 0,
       removedTrades: old ? [old] : [],
-      addedTrades: old ? [{ ...withoutId(old), units, price, amountGBP, currency, date }] : [],
+      addedTrades: old ? [{ ...old, units, price, amountGBP, currency, date }] : [],
     };
   });
   return old
@@ -665,6 +669,243 @@ export async function removeHolding(
   });
 }
 
+// ─── Fixing any purchase or sale ─────────────────────────────────────────────
+
+async function findTrade(userId: string, id: number) {
+  const [trade] = await db
+    .select()
+    .from(trades)
+    .where(and(eq(trades.id, id), eq(trades.userId, userId), inArray(trades.type, ["buy", "sell"])))
+    .limit(1);
+  if (!trade) throw new EditError("That transaction doesn't exist.");
+  return trade;
+}
+
+const tradesOf = (userId: string, ticker: string) =>
+  db
+    .select()
+    .from(trades)
+    .where(and(eq(trades.userId, userId), eq(trades.ticker, ticker)));
+
+/** The notes and details a holding had when it was last owned. */
+async function lastHolding(userId: string, ticker: string) {
+  const rows = await db
+    .select({ detail: appChanges.detail })
+    .from(appChanges)
+    .where(and(eq(appChanges.userId, userId), eq(appChanges.ticker, ticker)))
+    .orderBy(desc(appChanges.seq))
+    .limit(20);
+  for (const { detail } of rows) {
+    const { holding } = (JSON.parse(detail) as Detail).before;
+    if (holding) return withDate(holding);
+  }
+  return null;
+}
+
+/**
+ * Swaps one line for another, or takes it out, and works out again what's owned and what was
+ * gained from there. `next` is null to take it out.
+ */
+async function replaceTrade(
+  editor: Editor,
+  trade: Trade,
+  next: Trade | null,
+  { moveCash, summary }: { moveCash: boolean; summary: string },
+) {
+  const { userId } = editor;
+  const { ticker } = trade;
+  const { name, currency } = await nameAndCurrency(userId, ticker);
+  let listOnly = false;
+
+  const result = await change(editor, ticker, async (state) => {
+    const all = await tradesOf(userId, ticker);
+    const now = all.find((t) => t.id === trade.id);
+    if (!now || now.units !== trade.units || now.price !== trade.price || now.date !== trade.date)
+      throw new EditError("That transaction has just changed. Look it up again.");
+    const lines = {
+      removedTrades: [trade],
+      addedTrades: next ? [next] : [],
+    };
+
+    const known = explain(all, state.lots);
+    listOnly = !known;
+    if (!known)
+      return {
+        summary,
+        statements: [],
+        after: { held: state.holding != null, lots: state.lots },
+        ...lines,
+      };
+
+    // Units still owned know what they cost. Older lines may not have saved it in pounds correctly.
+    const unitCost = new Map<number, number>();
+    for (const t of all) {
+      if (t.type !== "buy") continue;
+      const lot = known.pairs.get(t.id);
+      const paid = lot
+        ? (await costInPounds(lot, currency)) / lot.units
+        : t.currency
+          ? t.amountGBP / t.units
+          : t.price * ((await fxRateOn(currency, t.date)) ?? 0);
+      unitCost.set(t.id, paid || t.amountGBP / t.units);
+    }
+    const costOf = (t: ReplayTrade) => unitCost.get(t.id) ?? t.amountGBP / t.units;
+    const before = replay([...all].sort(known.order), costOf);
+    if (next?.type === "buy") unitCost.set(next.id, next.amountGBP / next.units);
+    const rest = all.filter((t) => t.id !== trade.id);
+    const after = replay([...rest, ...(next ? [next] : [])].sort(known.order), costOf);
+
+    const wrong =
+      [...after.short][0] ?? [...after.early].find((id) => !before.early.has(id)) ?? null;
+    if (wrong != null) {
+      const sale = [...rest, ...(next ? [next] : [])].find((t) => t.id === wrong)!;
+      throw new EditError(
+        sale.id === trade.id
+          ? `You didn't own ${count(sale.units)} of ${name} on ${sale.date}, so that can't be sold.`
+          : `${count(sale.units)} of ${name} were sold on ${sale.date}, and this would leave too few to sell. Change or delete that sale first.`,
+      );
+    }
+    if (!state.lots.length && after.lots.length) {
+      const last = all.reduce((d, t) => (t.date > d ? t.date : d), "");
+      if ((await fetchSplits(ticker, last).catch(() => [])).length)
+        throw new EditError(
+          `${name} shares have been split since these trades, so this can't be worked out. Delete the lines and record them again.`,
+        );
+    }
+
+    const owned = after.lots.map((l): NewLot & Partial<Lot> => {
+      const was = known.pairs.get(l.tradeId);
+      const costGBP = unitCost.get(l.tradeId)! * l.units;
+      return {
+        ...(was ?? { paidFromCash: null }),
+        units: l.units,
+        buyPrice: l.buyPrice,
+        dateBought: l.dateBought,
+        costGBP,
+      };
+    });
+    const mine = and(eq(holdings.userId, userId), eq(holdings.ticker, ticker));
+    const statements: Statement[] = [
+      db.delete(lots).where(and(eq(lots.userId, userId), eq(lots.ticker, ticker))),
+      ...owned.map((l) => db.insert(lots).values({ ...l, userId, ticker })),
+    ];
+    let back: Holding | null = null;
+    if (!owned.length) statements.push(db.delete(holdings).where(mine));
+    else if (!state.holding) {
+      back = await lastHolding(userId, ticker);
+      const isFund = ticker.startsWith("0P");
+      statements.unshift(
+        db.insert(holdings).values(
+          back ?? {
+            userId,
+            ticker,
+            name,
+            bucket: isFund ? "Fund" : "Stock",
+            sector: (await fetchFundamentals(ticker).catch(() => null))?.sector ?? "",
+            currency,
+          },
+        ),
+      );
+    }
+    const paid = (t: Trade | null) => (t ? (t.type === "sell" ? t.amountGBP : -t.amountGBP) : 0);
+    return {
+      summary,
+      statements,
+      after: {
+        held: owned.length > 0,
+        ...(back && { thesis: back.thesis, bearCase: back.bearCase }),
+        lots: owned,
+      },
+      cash: moveCash ? paid(next) - paid(trade) : 0,
+      realised: after.realised - before.realised,
+      ...lines,
+    };
+  });
+  return listOnly
+    ? { ...result, note: "Their other records don't add up to this one, so only the list changed." }
+    : result;
+}
+
+/** The purchase a line recorded, if none of it has been sold. */
+async function purchaseFor(userId: string, trade: Trade) {
+  if (trade.type !== "buy") return null;
+  const { lots: owned } = await stateOf(userId, trade.ticker);
+  for (const lot of owned) if ((await tradeFor(userId, lot))?.id === trade.id) return lot;
+  return null;
+}
+
+const describeTrade = (t: Trade) =>
+  `${t.type === "buy" ? "purchase" : "sale"} of ${count(t.units)} ${t.name || t.ticker} on ${t.date}`;
+
+export async function correctTransaction(
+  editor: Editor,
+  input: {
+    transactionId: number;
+    units?: number;
+    price?: number;
+    priceCurrency?: string;
+    date?: string;
+    adjustCashBalance: boolean;
+  },
+) {
+  const { userId } = editor;
+  const { transactionId, ...changes } = input;
+  const trade = await findTrade(userId, transactionId);
+  const lot = await purchaseFor(userId, trade);
+  if (lot) return correctPurchase(editor, { purchaseId: lot.id, ...changes });
+
+  if (input.price != null && !input.priceCurrency)
+    throw new EditError("Say which currency the price is in (priceCurrency), for example GBp.");
+  const date = input.date ?? trade.date;
+  checkDate(date);
+  const known = await nameAndCurrency(userId, trade.ticker);
+  const currency = trade.currency ?? known.currency;
+  const q =
+    input.price != null
+      ? await priceOf(
+          trade.ticker,
+          date,
+          { price: input.price, currency: input.priceCurrency },
+          { name: known.name, currency },
+        )
+      : null;
+  const units = (input.units ?? trade.units) * (q?.splitBy ?? 1);
+  const price = q?.price ?? trade.price;
+  if (units === trade.units && price === trade.price && date === trade.date)
+    throw new EditError("That's what it already says, so there's nothing to change.");
+  const rate =
+    date === trade.date && trade.currency
+      ? trade.amountGBP / (trade.units * trade.price)
+      : await fxRateOn(currency, date);
+  if (!rate)
+    throw new EditError(`The ${currency} exchange rate isn't available. Try again in a minute.`);
+  const next: Trade = { ...trade, units, price, date, currency, amountGBP: units * price * rate };
+  return replaceTrade(editor, trade, next, {
+    moveCash: input.adjustCashBalance,
+    summary:
+      `Changed the ${describeTrade(trade)} ` +
+      `from ${count(trade.units)} at ${trade.price} to ${count(units)} at ${price} on ${date}`,
+  });
+}
+
+export async function removeTransaction(
+  editor: Editor,
+  input: { transactionId: number; adjustCashBalance: boolean },
+) {
+  const { userId } = editor;
+  const trade = await findTrade(userId, input.transactionId);
+  const lot = await purchaseFor(userId, trade);
+  if (lot)
+    return removePurchase(editor, {
+      purchaseId: lot.id,
+      returnToCashBalance: input.adjustCashBalance,
+    });
+  return replaceTrade(editor, trade, null, {
+    moveCash: input.adjustCashBalance,
+    summary: `Removed the ${describeTrade(trade)}`,
+  });
+}
+
 // ─── Notes ───────────────────────────────────────────────────────────────────
 
 export async function saveNotes(
@@ -731,6 +972,11 @@ const withDate = <T extends { createdAt: Date }>(row: T): T => ({
   createdAt: new Date(row.createdAt),
 });
 
+const changedSince = (ticker: string) =>
+  new EditError(
+    `${ticker} has changed since then, so undoing this would lose the later change. Undo the later one first.`,
+  );
+
 export async function undoChange(editor: Editor, changeId: number) {
   const { userId } = editor;
   const [row] = await db
@@ -754,10 +1000,7 @@ export async function undoChange(editor: Editor, changeId: number) {
         fingerprints(now.lots).join() === d.after.lots.join() &&
         (!now.holding ||
           (now.holding.thesis === d.after.thesis && now.holding.bearCase === d.after.bearCase)));
-    if (!same)
-      throw new EditError(
-        `${ticker} has changed since then, so undoing this would lose the later change. Undo the later one first.`,
-      );
+    if (!same) throw changedSince(ticker);
     const [again] = await db
       .select({ undoneAt: appChanges.undoneAt })
       .from(appChanges)
@@ -772,6 +1015,7 @@ export async function undoChange(editor: Editor, changeId: number) {
           .from(trades)
           .where(
             and(
+              t.id ? eq(trades.id, t.id) : undefined,
               eq(trades.userId, userId),
               eq(trades.type, t.type),
               eq(trades.ticker, t.ticker),
@@ -782,6 +1026,7 @@ export async function undoChange(editor: Editor, changeId: number) {
           )
           .orderBy(desc(trades.id))
           .limit(1);
+        if (!found) throw changedSince(ticker);
         return found;
       }),
     );
@@ -839,8 +1084,8 @@ export async function undoChange(editor: Editor, changeId: number) {
       },
       cash: -d.cash,
       realised: -d.realised,
-      removedTrades: addedTrades.filter((t): t is Trade => !!t),
-      addedTrades: d.removedTrades.map(withoutId),
+      removedTrades: addedTrades,
+      addedTrades: d.removedTrades.map(({ userId: _user, ...t }) => withDate(t)),
       removedFlows: addedFlows,
       addedFlows: d.removedFlows.map(withoutId),
     };
@@ -1075,19 +1320,39 @@ export async function applySplits() {
   for (const { ticker } of owned) {
     const splits = await fetchSplits(ticker, recently).catch(() => []);
     for (const { date, ratio } of splits) {
-      const due = await db
-        .select()
-        .from(lots)
-        .where(and(eq(lots.ticker, ticker), lt(lots.dateBought, date)));
-      for (const lot of due) {
-        // Anything saved after the split was already in new shares.
-        if ((lot.splitDate ?? "") >= date) continue;
-        if (lot.createdAt.toISOString().slice(0, 10) >= date) continue;
+      const due = (
         await db
-          .update(lots)
-          .set({ units: lot.units * ratio, buyPrice: lot.buyPrice / ratio, splitDate: date })
-          .where(and(eq(lots.id, lot.id), eq(lots.units, lot.units)));
-        applied++;
+          .select()
+          .from(lots)
+          .where(and(eq(lots.ticker, ticker), lt(lots.dateBought, date)))
+      ).filter(
+        // Anything saved after the split was already in new shares.
+        (l) => (l.splitDate ?? "") < date && l.createdAt.toISOString().slice(0, 10) < date,
+      );
+      for (const userId of new Set(due.map((l) => l.userId))) {
+        // Their lines in Transactions change too, so the two still add up.
+        const lines = (await tradesOf(userId, ticker)).filter(
+          (t) =>
+            (t.type === "buy" || t.type === "sell") &&
+            t.date < date &&
+            t.createdAt.toISOString().slice(0, 10) < date,
+        );
+        const mine = due.filter((l) => l.userId === userId);
+        await db.batch([
+          ...mine.map((l) =>
+            db
+              .update(lots)
+              .set({ units: l.units * ratio, buyPrice: l.buyPrice / ratio, splitDate: date })
+              .where(and(eq(lots.id, l.id), eq(lots.units, l.units))),
+          ),
+          ...lines.map((t) =>
+            db
+              .update(trades)
+              .set({ units: t.units * ratio, price: t.price / ratio })
+              .where(and(eq(trades.id, t.id), eq(trades.units, t.units))),
+          ),
+        ] as unknown as Parameters<typeof db.batch>[0]);
+        applied += mine.length;
       }
     }
   }
