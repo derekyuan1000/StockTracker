@@ -15,6 +15,35 @@ import type {
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
+// ─── Requests ─────────────────────────────────────────────────────────────────
+
+const TIMEOUT_MS = 6000;
+const AT_ONCE = 10;
+let running = 0;
+const waiting: (() => void)[] = [];
+
+/** Every Yahoo call goes through here: a few at a time, and never waiting for long. */
+async function yahoo(url: string, headers: Record<string, string> = {}): Promise<Response> {
+  if (running >= AT_ONCE) await new Promise<void>((go) => waiting.push(go));
+  else running++;
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": UA, ...headers },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    // Read it all here, so the time limit covers the body too.
+    const body = await res.arrayBuffer();
+    return new Response(res.status === 204 ? null : body, {
+      status: res.status,
+      headers: res.headers,
+    });
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
+  }
+}
+
 // ─── Yahoo session (cookie + crumb) ──────────────────────────────────────────
 // Yahoo's /v7/finance/quote endpoint (name + fundamentals) now requires a crumb
 // token paired with the session cookie it was minted against. /v8/chart does not.
@@ -25,7 +54,7 @@ let sessionPromise: Promise<{ cookie: string; crumb: string }> | null = null;
 async function fetchCookie(): Promise<string> {
   for (const url of ["https://fc.yahoo.com/", "https://finance.yahoo.com/"]) {
     try {
-      const res = await fetch(url, { headers: { "User-Agent": UA } });
+      const res = await yahoo(url);
       const setCookies = res.headers.getSetCookie?.() ?? [];
       const cookie = setCookies.map((c) => c.split(";")[0]).join("; ");
       if (cookie) return cookie;
@@ -40,9 +69,10 @@ function getSession(): Promise<{ cookie: string; crumb: string }> {
   if (sessionPromise) return sessionPromise;
   sessionPromise = (async () => {
     const cookie = await fetchCookie();
-    const res = await fetch("https://query2.finance.yahoo.com/v1/test/getcrumb", {
-      headers: { "User-Agent": UA, ...(cookie ? { Cookie: cookie } : {}) },
-    });
+    const res = await yahoo(
+      "https://query2.finance.yahoo.com/v1/test/getcrumb",
+      cookie ? { Cookie: cookie } : {},
+    );
     const crumb = (await res.text()).trim();
     if (!crumb || crumb.includes("<")) throw new Error("Failed to obtain Yahoo crumb");
     return { cookie, crumb };
@@ -55,7 +85,24 @@ function getSession(): Promise<{ cookie: string; crumb: string }> {
 
 // ─── Cache helper ────────────────────────────────────────────────────────────
 
-async function cached<T>(
+const inFlight = new Map<string, Promise<unknown>>();
+
+/** Shares one lookup between everyone asking for the same thing at the same moment. */
+function cached<T>(
+  cacheKey: string,
+  kind: CacheKind,
+  ttlSeconds: number,
+  fetcher: () => Promise<T>,
+): Promise<T> {
+  const key = `${kind}|${cacheKey}`;
+  const already = inFlight.get(key) as Promise<T> | undefined;
+  if (already) return already;
+  const work = lookUp(cacheKey, kind, ttlSeconds, fetcher).finally(() => inFlight.delete(key));
+  inFlight.set(key, work);
+  return work;
+}
+
+async function lookUp<T>(
   cacheKey: string, // ticker or ticker:range for history
   kind: CacheKind,
   ttlSeconds: number,
@@ -111,9 +158,7 @@ async function rawV7Quote(ticker: string, retried = false): Promise<Record<strin
   const url = `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(
     ticker,
   )}&crumb=${encodeURIComponent(crumb)}`;
-  const res = await fetch(url, {
-    headers: { "User-Agent": UA, ...(cookie ? { Cookie: cookie } : {}) },
-  });
+  const res = await yahoo(url, cookie ? { Cookie: cookie } : {});
   // A stale/invalid crumb returns 401/403 — refresh the session once and retry.
   if ((res.status === 401 || res.status === 403) && !retried) {
     sessionPromise = null;
@@ -122,24 +167,43 @@ async function rawV7Quote(ticker: string, retried = false): Promise<Record<strin
   if (!res.ok) throw new Error(`v7/quote ${res.status} for ${ticker}`);
   const json = await res.json();
   const result = json?.quoteResponse?.result?.[0];
-  if (!result) throw new Error(`No v7/quote result for ${ticker}`);
+  // An empty shell isn't an answer, and saving it would wipe a good copy.
+  if (!result?.symbol) throw new Error(`No v7/quote result for ${ticker}`);
   return result;
 }
 
 // /v8/finance/chart — OHLC + spark, no crumb needed
-async function rawChart(
-  ticker: string,
-  range: string,
-  interval: string,
-): Promise<Record<string, unknown>> {
-  const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=${range}&interval=${interval}`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+type Chart = {
+  meta: Record<string, unknown> & {
+    currency?: string;
+    gmtoffset?: number;
+    instrumentType?: string;
+    regularMarketPrice?: number;
+    regularMarketTime?: number;
+    chartPreviousClose?: number;
+  };
+  timestamp?: number[];
+  indicators?: { quote?: Record<string, (number | null)[]>[] };
+  events?: {
+    dividends?: Record<string, { amount: number; date: number }>;
+    splits?: Record<string, { date: number; numerator: number; denominator: number }>;
+  };
+};
+
+async function rawChart(ticker: string, params: string): Promise<Chart> {
+  const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?${params}`;
+  const res = await yahoo(url);
   if (!res.ok) throw new Error(`v8/chart ${res.status} for ${ticker}`);
-  const json = await res.json();
-  const result = json?.chart?.result?.[0];
+  const result = (await res.json())?.chart?.result?.[0];
   if (!result) throw new Error(`No chart result for ${ticker}`);
   return result;
 }
+
+const DAY = 86_400;
+
+/** The date somewhere, going by the exchange's own clock. */
+const localDate = (seconds: number, offset = 0) =>
+  new Date((seconds + offset) * 1000).toISOString().slice(0, 10);
 
 // ─── Range → Yahoo params ─────────────────────────────────────────────────────
 
@@ -154,23 +218,34 @@ const RANGE_PARAMS: Record<HistoryRange, { range: string; interval: string; limi
     YTD: { range: "ytd", interval: "1d" },
     "1Y": { range: "1y", interval: "1d" },
     "5Y": { range: "5y", interval: "1wk" },
-    All: { range: "max", interval: "1d" },
+    // "max" stands for "from the start": see chartParams.
+    All: { range: "max", interval: "1wk" },
     "1H": { range: "60d", interval: "60m" },
     MAX_MO: { range: "max", interval: "1mo" },
   };
+
+/** Yahoo ignores the interval when asked for range=max, so ask for dates instead. */
+const chartParams = (range: string, interval: string) =>
+  range === "max"
+    ? `period1=0&period2=${Math.floor(Date.now() / 1000)}&interval=${interval}`
+    : `range=${range}&interval=${interval}`;
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 export async function fetchQuote(ticker: string): Promise<Quote> {
   return cached(ticker, "quote", 60, async () => {
     // v8 chart: reliable source for current price via meta + spark data
-    const chart = await rawChart(ticker, "5d", "1d");
-    const meta = (chart.meta as Record<string, unknown>) ?? {};
-    const rawCloses: (number | null)[] =
-      (chart.indicators as { quote?: Array<{ close?: (number | null)[] }> } | undefined)?.quote?.[0]
-        ?.close ?? [];
+    const chart = await rawChart(ticker, "range=5d&interval=1d");
+    const meta = chart.meta ?? {};
+    const rawCloses = chart.indicators?.quote?.[0]?.close ?? [];
+    const times = chart.timestamp ?? [];
     const validCloses = rawCloses.filter((v): v is number => v != null && v > 0);
     const spark = validCloses.slice(-5);
+    // The last close from before the latest trading day.
+    const today = localDate(meta.regularMarketTime ?? times.at(-1) ?? 0, meta.gmtoffset);
+    const closeBefore = rawCloses
+      .filter((c, i) => c != null && c > 0 && localDate(times[i], meta.gmtoffset) < today)
+      .at(-1);
 
     // v7: best-effort for name + extended fields; silently ignored if it fails
     let q: Record<string, unknown> = {};
@@ -197,11 +272,15 @@ export async function fetchQuote(ticker: string): Promise<Quote> {
       (q.regularMarketPrice as number) ||
       (meta.regularMarketPrice as number) ||
       (validCloses.at(-1) ?? 0);
+    // Throwing keeps the last good price instead of saving a zero over it.
+    if (!(lastPrice > 0)) throw new Error(`No price for ${ticker}`);
 
     const prevClose =
       (q.regularMarketPreviousClose as number) ||
+      closeBefore ||
+      // Before those five days, so only right when there's nothing newer.
       (meta.chartPreviousClose as number) ||
-      (validCloses.at(-2) ?? 0);
+      0;
 
     return {
       ticker: (q.symbol as string) ?? (meta.symbol as string) ?? ticker,
@@ -210,6 +289,7 @@ export async function fetchQuote(ticker: string): Promise<Quote> {
       // holdings can be FX-converted downstream. Default to "GBp" when the feed
       // omits it, matching the historical UK-listing assumption.
       currency: (meta.currency as string) || "GBp",
+      isFund: ["ETF", "MUTUALFUND"].includes(String(q.quoteType ?? meta.instrumentType ?? "")),
       lastPrice,
       prevClose,
       dayLow: (q.regularMarketDayLow as number) || (meta.regularMarketDayLow as number) || 0,
@@ -248,19 +328,18 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
     let debtToEquity: number | undefined;
     let currentRatio: number | undefined;
     let roe: number | undefined;
-    let roic: number | undefined;
     let pegRatio: number | undefined;
-    let priceToBook: number | undefined;
+    let summary: Record<string, { raw?: number } | undefined> = {};
     let eps: number | undefined;
     let forwardEps: number | undefined;
     let betaV10: number | undefined;
 
-    try {
+    {
       const { cookie, crumb } = await getSession();
-      const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=assetProfile,recommendationTrend,financialData,defaultKeyStatistics&crumb=${encodeURIComponent(crumb)}`;
-      const res = await fetch(url, {
-        headers: { "User-Agent": UA, ...(cookie ? { Cookie: cookie } : {}) },
-      });
+      const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=assetProfile,recommendationTrend,financialData,defaultKeyStatistics,summaryDetail&crumb=${encodeURIComponent(crumb)}`;
+      const res = await yahoo(url, cookie ? { Cookie: cookie } : {});
+      // A refusal should keep the last good copy. "Not found" is an answer: funds have none of this.
+      if (!res.ok && res.status !== 404) throw new Error(`v10 ${res.status} for ${ticker}`);
       if (res.ok) {
         const json = await res.json();
         const result = json?.quoteSummary?.result?.[0];
@@ -286,7 +365,6 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
         operatingMargin = fd?.operatingMargins?.raw as number | undefined;
         profitMargin = fd?.profitMargins?.raw as number | undefined;
         roe = fd?.returnOnEquity?.raw as number | undefined;
-        roic = (fd?.returnOnCapital?.raw as number | undefined) ?? roe;
         debtToEquity = fd?.debtToEquity?.raw as number | undefined;
         currentRatio = fd?.currentRatio?.raw as number | undefined;
 
@@ -294,7 +372,17 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
         const freeCashflow = fd?.freeCashflow?.raw as number | undefined;
         const mktCapVal = q.marketCap as number | undefined;
         if (freeCashflow != null && mktCapVal && mktCapVal > 0) {
-          fcfYield = freeCashflow / mktCapVal;
+          // Shell reports in dollars, for one, while its market value is in pounds.
+          const capCurrency = q.currency === "GBp" ? "GBP" : (q.currency as string | undefined);
+          const reportedIn = fd?.financialCurrency as string | undefined;
+          const rate =
+            reportedIn && capCurrency && reportedIn !== capCurrency
+              ? await fetchQuote(`${reportedIn}${capCurrency}=X`).then(
+                  (r) => r.lastPrice,
+                  () => null,
+                )
+              : 1;
+          if (rate) fcfYield = (freeCashflow * rate) / mktCapVal;
         }
 
         // Net debt/EBITDA = (totalDebt - totalCash) / ebitda
@@ -309,10 +397,11 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
         const dks = result?.defaultKeyStatistics;
         evEbitda = dks?.enterpriseToEbitda?.raw as number | undefined;
         pegRatio = dks?.pegRatio?.raw as number | undefined;
-        priceToBook = dks?.priceToBook?.raw as number | undefined;
         eps = dks?.trailingEps?.raw as number | undefined;
         forwardEps = dks?.forwardEps?.raw as number | undefined;
         betaV10 = dks?.beta?.raw as number | undefined;
+
+        summary = result?.summaryDetail ?? {};
 
         const trend = result?.recommendationTrend?.trend?.[0];
         if (trend) {
@@ -325,8 +414,6 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
           };
         }
       }
-    } catch {
-      // best-effort v10 enrichment; fall through to v7 fallbacks
     }
 
     // v7 fallback for targetP if v10 financialData didn't provide it
@@ -349,10 +436,8 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
       return new Date(n * 1000).toISOString().slice(0, 10);
     };
 
-    // For shares priced in pence Yahoo gives the dividend in pounds, and works the yield
-    // out from the two as they are, so both come back 100 times too small.
-    const inPence = q.currency === "GBp" ? 100 : 1;
-    const perShare = (raw: unknown) => (typeof raw === "number" ? raw * inPence : undefined);
+    const dividends = await fetchYearOfDividends(ticker);
+    const price = q.regularMarketPrice as number | undefined;
 
     return {
       pe: (q.trailingPE as number | undefined) ?? undefined,
@@ -360,15 +445,16 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
       eps,
       forwardEps,
       pegRatio,
-      priceToBook,
+      priceToBook: q.priceToBook as number | undefined,
       mktCap: (q.marketCap as number | undefined) ?? undefined,
       evEbitda,
-      divYield: perShare(q.trailingAnnualDividendYield),
-      divRateAnnual: perShare(q.trailingAnnualDividendRate),
-      exDivDate: tsToDate(q.exDividendDate),
+      divYield: dividends != null && price ? dividends / price : undefined,
+      divRateAnnual: dividends ?? undefined,
+      exDivDate: tsToDate(summary.exDividendDate ?? q.exDividendDate),
       divPayDate: tsToDate(q.dividendDate),
-      payoutRatio: (q.payoutRatio as number | undefined) ?? undefined,
-      fiveYearAvgDivYield: (q.fiveYearAvgDividendYield as number | undefined) ?? undefined,
+      payoutRatio: summary.payoutRatio?.raw,
+      // Yahoo gives this one as a percentage, unlike the others.
+      fiveYearAvgDivYield: summary.fiveYearAvgDividendYield?.raw,
       beta: betaV10 ?? (q.beta as number | undefined) ?? undefined,
       revenueGrowth,
       earningsGrowth,
@@ -380,7 +466,6 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
       debtToEquity,
       currentRatio,
       roe,
-      roic,
       targetP,
       sector,
       analyst,
@@ -388,15 +473,51 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
   });
 }
 
+/**
+ * What a share or fund actually paid over the last year, in the currency it trades in. Yahoo's own
+ * yearly figure is in the currency it was declared in, and missing for most funds.
+ */
+async function fetchYearOfDividends(ticker: string): Promise<number | null> {
+  try {
+    const chart = await rawChart(ticker, "range=1y&interval=1d&events=div");
+    const yearAgo = Date.now() / 1000 - 365 * DAY;
+    return Object.values(chart.events?.dividends ?? {})
+      .filter((d) => d.date >= yearAgo)
+      .reduce((sum, d) => sum + d.amount, 0);
+  } catch {
+    return null;
+  }
+}
+
+export type Split = { date: string; ratio: number };
+
+/** Share splits after a date. A 10-for-1 split has a ratio of 10. */
+export async function fetchSplits(ticker: string, since: string): Promise<Split[]> {
+  const from = Math.floor(Date.parse(since) / 1000);
+  if (!Number.isFinite(from) || Date.now() / 1000 - from < DAY) return [];
+  return cached(`${ticker}:splits:${since}`, "history", DAY, async () => {
+    const chart = await rawChart(
+      ticker,
+      `period1=${from}&period2=${Math.floor(Date.now() / 1000)}&interval=1d&events=split`,
+    );
+    return Object.values(chart.events?.splits ?? {})
+      .map((x) => ({
+        date: localDate(x.date, chart.meta.gmtoffset),
+        ratio: x.numerator / x.denominator,
+      }))
+      .filter((x) => x.date > since && x.ratio > 0 && Number.isFinite(x.ratio))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  });
+}
+
 export async function fetchEarnings(ticker: string): Promise<EarningsData> {
   return cached(ticker, "earnings", 3600, async () => {
     const { cookie, crumb } = await getSession();
     const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=calendarEvents,earnings,earningsTrend&crumb=${encodeURIComponent(crumb)}`;
-    const res = await fetch(url, {
-      headers: { "User-Agent": UA, ...(cookie ? { Cookie: cookie } : {}) },
-    });
+    const res = await yahoo(url, cookie ? { Cookie: cookie } : {});
 
-    if (!res.ok) return { quarters: [] } satisfies EarningsData;
+    if (res.status === 404) return { quarters: [] } satisfies EarningsData;
+    if (!res.ok) throw new Error(`v10 earnings ${res.status} for ${ticker}`);
 
     const json = await res.json();
     const result = json?.quoteSummary?.result?.[0];
@@ -436,58 +557,70 @@ export async function fetchEarnings(ticker: string): Promise<EarningsData> {
 
 export async function fetchHistory(ticker: string, range: HistoryRange = "6M"): Promise<OHLCBar[]> {
   const { range: r, interval, limitDays } = RANGE_PARAMS[range];
-  return cached(`${ticker}:${range}`, "history", 3600, async () => {
-    const chart = await rawChart(ticker, r, interval);
-    const timestamps = (chart.timestamp as number[]) ?? [];
-    const ohlcv =
-      (
-        chart.indicators as
-          | {
-              quote?: Array<{
-                open?: number[];
-                high?: number[];
-                low?: number[];
-                close?: number[];
-                volume?: number[];
-              }>;
-            }
-          | undefined
-      )?.quote?.[0] ?? {};
-    const bars = timestamps
+  // Charts within a day have to keep up with the price beside them.
+  const ttl = range === "1D" ? 60 : range === "5D" ? 300 : 3600;
+  return cached(`${ticker}:${range}`, "history", ttl, async () => {
+    const chart = await rawChart(ticker, chartParams(r, interval));
+    const { meta, timestamp: times = [] } = chart;
+    const q = chart.indicators?.quote?.[0] ?? {};
+    const bars: OHLCBar[] = times
       .map((ts, i) => ({
         ts: ts * 1000,
-        open: ohlcv.open?.[i] ?? 0,
-        high: ohlcv.high?.[i] ?? 0,
-        low: ohlcv.low?.[i] ?? 0,
-        close: ohlcv.close?.[i] ?? 0,
-        volume: ohlcv.volume?.[i] ?? 0,
+        open: q.open?.[i] ?? 0,
+        high: q.high?.[i] ?? 0,
+        low: q.low?.[i] ?? 0,
+        close: q.close?.[i] ?? 0,
+        volume: q.volume?.[i] ?? 0,
       }))
-      .filter((bar) => bar.close > 0) satisfies OHLCBar[];
+      .filter((bar) => bar.close > 0);
+
+    // After hours Yahoo leaves the latest day blank, though it knows the price.
+    const { regularMarketPrice: price, regularMarketTime: at, gmtoffset } = meta;
+    const last = times.at(-1);
+    if (interval === "1d" && price && at && last && bars.at(-1)?.ts !== last * 1000)
+      if (localDate(at, gmtoffset) === localDate(last, gmtoffset))
+        bars.push({
+          ts: last * 1000,
+          open: price,
+          high: price,
+          low: price,
+          close: price,
+          volume: 0,
+        });
+
     if (limitDays) {
-      const cutoff = Date.now() - limitDays * 24 * 60 * 60 * 1000;
+      const cutoff = Date.now() - limitDays * DAY * 1000;
       return bars.filter((b) => b.ts >= cutoff);
     }
     return bars;
   });
 }
 
-/**
- * The close on a day, or on the last trading day before it. Asks for just those days, because
- * Yahoo answers `range=max` with bars months apart whatever interval it's asked for.
- */
+/** The close at the end of last year, which is where year-to-date starts from. */
+export async function fetchYearStart(ticker: string): Promise<number | null> {
+  const year = new Date().getUTCFullYear();
+  return fetchCloseOn(ticker, `${year - 1}-12-31`);
+}
+
+/** The close on a day, or on the last trading day before it. */
 export async function fetchCloseOn(ticker: string, date: string): Promise<number | null> {
-  return cached(`${ticker}:${date}`, "history", 3600, async () => {
-    const end = Date.parse(`${date}T23:59:59Z`) / 1000;
-    const start = Math.floor(end - 10 * 86_400);
-    const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?period1=${start}&period2=${Math.ceil(end)}&interval=1d`;
-    const res = await fetch(url, { headers: { "User-Agent": UA } });
-    if (!res.ok) return null;
-    const chart = (await res.json())?.chart?.result?.[0];
-    const closes: (number | null)[] = chart?.indicators?.quote?.[0]?.close ?? [];
-    const times: number[] = chart?.timestamp ?? [];
-    for (let i = closes.length - 1; i >= 0; i--) {
+  // A past close doesn't change, but today's does.
+  const old = Date.now() - Date.parse(date) > 3 * DAY * 1000;
+  return cached(`${ticker}:${date}`, "history", old ? 30 * DAY : 600, async () => {
+    const midnight = Date.parse(`${date}T00:00:00Z`) / 1000;
+    const chart = await rawChart(
+      ticker,
+      `period1=${midnight - 10 * DAY}&period2=${midnight + 2 * DAY}&interval=1d`,
+    );
+    const { regularMarketPrice: price, regularMarketTime: at, gmtoffset } = chart.meta;
+    const closes = chart.indicators?.quote?.[0]?.close ?? [];
+    const times = chart.timestamp ?? [];
+    for (let i = times.length - 1; i >= 0; i--) {
+      const on = localDate(times[i], gmtoffset);
+      if (on > date) continue;
       const close = closes[i];
-      if (close && close > 0 && times[i] <= end) return close;
+      if (close && close > 0) return close;
+      if (price && at && localDate(at, gmtoffset) === on) return price;
     }
     return null;
   });
@@ -496,8 +629,8 @@ export async function fetchCloseOn(ticker: string, date: string): Promise<number
 export async function fetchNews(ticker: string): Promise<NewsItem[]> {
   return cached(ticker, "news", 3600, async () => {
     const url = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(ticker)}&newsCount=10&quotesCount=0`;
-    const res = await fetch(url, { headers: { "User-Agent": UA } });
-    if (!res.ok) return [];
+    const res = await yahoo(url);
+    if (!res.ok) throw new Error(`news ${res.status} for ${ticker}`);
     const json = await res.json();
     const items = (json?.news ?? []) as unknown[];
     return items.map((n) => ({
@@ -539,7 +672,7 @@ export async function fetchTickerTape(): Promise<
 // No cache — live search for the Add-holding dialog
 export async function searchSymbols(query: string): Promise<SearchResult[]> {
   const url = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=10&newsCount=0`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  const res = await yahoo(url);
   if (!res.ok) return [];
   const json = await res.json();
   const quotes = (json?.quotes ?? []) as unknown[];

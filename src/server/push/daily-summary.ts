@@ -1,70 +1,33 @@
-import { getFxRate } from "@/server/market/fx";
+import { compute, fmtGBP, fmtGBPSigned } from "@stocktracker/shared";
+import { lt } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { pushTokens, holdings, lots, portfolioMeta, quoteCache } from "@/server/db/schema";
-import { eq, and } from "drizzle-orm";
+import { pushTokens, quoteCache } from "@/server/db/schema";
+import { applySplits } from "@/server/mcp/edits";
+import { getPortfolio } from "@/server/services/portfolio";
 import { sendPushNotifications, type PushMessage } from "./expo";
 
-export async function sendDailySummaries(): Promise<{ sent: number }> {
-  // Get all users with push tokens
-  const allTokenRows = await db.select().from(pushTokens);
-  if (allTokenRows.length === 0) return { sent: 0 };
+/** The daily job: tidies up, then tells people with the phone app how the day went. */
+export async function sendDailySummaries() {
+  const { applied } = await applySplits();
+  // Nothing else removes old prices, and each date looked up adds one.
+  await db
+    .delete(quoteCache)
+    .where(lt(quoteCache.fetchedAt, new Date(Date.now() - 45 * 86_400_000)));
 
-  const userIds = [...new Set(allTokenRows.map((r) => r.userId))];
+  const devices = await db.select().from(pushTokens);
   const messages: PushMessage[] = [];
-
-  for (const userId of userIds) {
+  for (const userId of new Set(devices.map((d) => d.userId))) {
     try {
-      const [holdingRows, lotRows, [meta]] = await Promise.all([
-        db.select().from(holdings).where(eq(holdings.userId, userId)),
-        db.select().from(lots).where(eq(lots.userId, userId)),
-        db.select().from(portfolioMeta).where(eq(portfolioMeta.userId, userId)).limit(1),
-      ]);
-
-      let totalGBP = meta?.cashGBP ?? 0;
-      let dayChangeGBP = 0;
-
-      const lotsByTicker = new Map<string, typeof lotRows>();
-      for (const lot of lotRows) {
-        const arr = lotsByTicker.get(lot.ticker) ?? [];
-        arr.push(lot);
-        lotsByTicker.set(lot.ticker, arr);
-      }
-
-      for (const h of holdingRows) {
-        const tickerLots = lotsByTicker.get(h.ticker) ?? [];
-        const totalUnits = tickerLots.reduce((s, l) => s + l.units, 0);
-        if (totalUnits <= 0) continue;
-
-        const [cachedQuote] = await db
-          .select({ payload: quoteCache.payload })
-          .from(quoteCache)
-          .where(and(eq(quoteCache.ticker, h.ticker), eq(quoteCache.kind, "quote")))
-          .limit(1);
-
-        const divisor = 1 / (await getFxRate(h.currency)); // native units per pound
-        if (cachedQuote?.payload) {
-          const q = cachedQuote.payload as Record<string, unknown>;
-          const lastPrice = typeof q.lastPrice === "number" ? q.lastPrice : 0;
-          const prevClose = typeof q.prevClose === "number" ? q.prevClose : 0;
-          totalGBP += (lastPrice * totalUnits) / divisor;
-          if (prevClose > 0) {
-            dayChangeGBP += ((lastPrice - prevClose) * totalUnits) / divisor;
-          }
-        }
-      }
-
-      const sign = dayChangeGBP >= 0 ? "+" : "";
-      const body = `£${totalGBP.toFixed(0)} (${sign}£${dayChangeGBP.toFixed(0)} today)`;
-
-      const userTokens = allTokenRows.filter((r) => r.userId === userId);
-      for (const { token, platform } of userTokens) {
+      const { holdings, cashGBP } = await getPortfolio(userId);
+      const p = compute(holdings, cashGBP);
+      if (!p.rows.length) continue;
+      const body = `${fmtGBP(p.totalValue, 0)} (${fmtGBPSigned(p.dayChangeGBP, 0)} today)`;
+      for (const { token, platform } of devices.filter((d) => d.userId === userId))
         messages.push({ to: token, title: "Portfolio Update", body, platform });
-      }
-    } catch {
-      // skip user on error
+    } catch (e) {
+      console.error("[daily summary]", e);
     }
   }
-
-  await sendPushNotifications(messages);
-  return { sent: messages.length };
+  if (messages.length) await sendPushNotifications(messages);
+  return { sent: messages.length, splitsApplied: applied };
 }

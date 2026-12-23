@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, lt, or } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { quoteCache } from "@/server/db/schema";
 import {
@@ -9,6 +9,7 @@ import {
   fetchQuote,
   searchSymbols,
 } from "@/server/market/yahoo";
+import { fxRateOn } from "@/server/market/fx";
 import type { HistoryRange } from "@/server/market/types";
 
 // ─── searchTicker ─────────────────────────────────────────────────────────────
@@ -25,8 +26,16 @@ export async function getPriceHistory(ticker: string, range: string) {
 
 // ─── getPriceForDate ─────────────────────────────────────────────────────────
 
+/** The close on a day, with its currency and the pounds you'd have got for one of them. */
+/** The close on a day, with its currency and what one unit of that was worth in pounds. */
 export async function getPriceForDate(ticker: string, date: string) {
-  return { price: (await fetchCloseOn(ticker, date).catch(() => null)) ?? 0 };
+  const quote = await fetchQuote(ticker).catch(() => null);
+  if (!quote) return { price: 0, currency: null, rate: 0 };
+  const [close, rate] = await Promise.all([
+    fetchCloseOn(ticker, date).catch(() => null),
+    fxRateOn(quote.currency, date),
+  ]);
+  return { price: close ?? 0, currency: quote.currency, rate: rate ?? 0 };
 }
 
 // ─── getQuotes ───────────────────────────────────────────────────────────────
@@ -67,6 +76,30 @@ export async function getEarnings(ticker: string) {
 
 // ─── clearFundamentalsCache ──────────────────────────────────────────────────
 
+/**
+ * Makes the next look-up of a share fetch it again. The saved copy stays, because it's shared by
+ * everyone and is all there is if Yahoo doesn't answer.
+ */
 export async function clearFundamentalsCache(ticker: string) {
-  await db.delete(quoteCache).where(eq(quoteCache.ticker, ticker));
+  const aMinuteAgo = new Date(Date.now() - 60_000);
+  await db
+    .update(quoteCache)
+    .set({ fetchedAt: new Date(0) })
+    .where(
+      and(
+        lt(quoteCache.fetchedAt, aMinuteAgo),
+        or(
+          eq(quoteCache.ticker, ticker),
+          and(
+            eq(quoteCache.kind, "history"),
+            inArray(
+              quoteCache.ticker,
+              ["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "All", "1H", "MAX_MO"].map(
+                (range) => `${ticker}:${range}`,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
 }

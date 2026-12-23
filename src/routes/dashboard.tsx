@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import {
   Fragment,
@@ -50,7 +50,6 @@ import {
   TableNumericCell,
 } from "@/components/ui/table";
 
-import { toast } from "sonner";
 import {
   getBenchmarkHistory,
   getPortfolio,
@@ -65,8 +64,9 @@ import {
   PALETTE,
   getSectorColor,
 } from "@/lib/chart-theme";
-import { compute, type Bucket, type Holding } from "@stocktracker/shared";
-import { dirClass, fmtGBP, fmtGBPSigned, fmtPct, fmtPrice } from "@/lib/format";
+import { compute, type Bucket } from "@stocktracker/shared";
+import { UnpricedNote } from "@/components/UnpricedNote";
+import { dirClass, fmtAxisGBP, fmtGBP, fmtGBPSigned, fmtPct, fmtPrice } from "@/lib/format";
 
 export const Route = createFileRoute("/dashboard")({
   loader: ({ context: { queryClient } }) =>
@@ -116,8 +116,15 @@ const CHART_GRID = "var(--hairline)";
 const CHART_UP = "var(--up)";
 const CHART_DOWN = "var(--down)";
 
+/** The eight that moved most, lowest first. More than that don't fit. */
+const biggest = (moves: { name: string; pct: number }[]) =>
+  [...moves]
+    .sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct))
+    .slice(0, 8)
+    .sort((a, b) => a.pct - b.pct);
+const shortName = (name: string) => (name.length > 18 ? `${name.slice(0, 17).trimEnd()}…` : name);
+
 function SummaryPage() {
-  const queryClient = useQueryClient();
   const { data: portfolio } = useQuery({
     queryKey: ["portfolio"],
     queryFn: () => getPortfolio(),
@@ -128,18 +135,16 @@ function SummaryPage() {
   const realisedGL = portfolio?.realisedGL ?? 0;
 
   const p = useMemo(() => compute(holdings, cashGBP), [holdings, cashGBP]);
-  const [range, setRange] = useState<Range>(() => {
+  const [range, setRange] = useState<Range>("1Y");
+  // Read after the first render, which has to match what the server drew.
+  useEffect(() => {
     try {
-      const stored = localStorage.getItem("st-default-range");
-      if (stored) {
-        const r = JSON.parse(stored) as string;
-        if ((RANGES as readonly string[]).includes(r)) return r as Range;
-      }
+      const stored = JSON.parse(localStorage.getItem("st-default-range") ?? "null");
+      if ((RANGES as readonly unknown[]).includes(stored)) setRange(stored as Range);
     } catch {
-      /* ignore localStorage errors */
+      /* ignore a value we can't read */
     }
-    return "1Y";
-  });
+  }, []);
 
   const { data: history = [], isFetching: historyFetching } = useQuery({
     queryKey: ["portfolio-history", range],
@@ -202,8 +207,15 @@ function SummaryPage() {
           : []),
       ]
     : [];
-  const perfYMin = allValues.length ? Math.min(...allValues) - 200 : ("auto" as const);
-  const perfYMax = allValues.length ? Math.max(...allValues) + 200 : ("auto" as const);
+  // Room above and below in proportion, so a small portfolio isn't a flat line.
+  const pad = allValues.length
+    ? Math.max(
+        (Math.max(...allValues) - Math.min(...allValues)) * 0.1,
+        Math.max(...allValues) * 0.01,
+      )
+    : 0;
+  const perfYMin = allValues.length ? Math.max(0, Math.min(...allValues) - pad) : ("auto" as const);
+  const perfYMax = allValues.length ? Math.max(...allValues) + pad : ("auto" as const);
 
   const handlePerfMouseMove = useCallback((e: { activeLabel?: number }) => {
     if (perfSelecting.current && e?.activeLabel != null) {
@@ -237,10 +249,12 @@ function SummaryPage() {
 
   const sectorData = useMemo(() => {
     const groups = new Map<string, number>();
-    p.rows.forEach((r) => {
-      const key = r.bucket === "Fund" ? "Fund" : r.sector || "Other";
-      groups.set(key, (groups.get(key) ?? 0) + r.marketValueGBP);
-    });
+    p.rows
+      .filter((r) => r.priced)
+      .forEach((r) => {
+        const key = r.bucket === "Fund" ? "Funds" : r.sector || "Other";
+        groups.set(key, (groups.get(key) ?? 0) + r.marketValueGBP);
+      });
     return Array.from(groups, ([name, value]) => ({
       name,
       value,
@@ -250,28 +264,26 @@ function SummaryPage() {
 
   const stockData = useMemo(
     () =>
-      p.rows.map((r, i) => ({
-        ticker: r.ticker.replace(".L", ""),
-        name: r.name,
-        value: +r.marketValueGBP.toFixed(2),
-        color: PALETTE[i % PALETTE.length],
-      })),
+      p.rows
+        .filter((r) => r.priced)
+        .map((r, i) => ({
+          ticker: r.ticker.replace(".L", ""),
+          name: r.name,
+          value: +r.marketValueGBP.toFixed(2),
+          color: PALETTE[i % PALETTE.length],
+        })),
     [p.rows],
   );
 
   const moversData = useMemo(
     () =>
-      [...p.rows]
-        .sort((a, b) => a.dayChangePct - b.dayChangePct)
-        .map((r) => ({ name: r.name, pct: +r.dayChangePct.toFixed(2) })),
+      biggest(p.rows.map((r) => ({ name: shortName(r.name), pct: +r.dayChangePct.toFixed(2) }))),
     [p.rows],
   );
 
   const ytdMoversData = useMemo(
     () =>
-      [...p.rows]
-        .sort((a, b) => (a.ytdPct ?? 0) - (b.ytdPct ?? 0))
-        .map((r) => ({ name: r.name, pct: +(r.ytdPct ?? 0).toFixed(2) })),
+      biggest(p.rows.map((r) => ({ name: shortName(r.name), pct: +(r.ytdPct ?? 0).toFixed(2) }))),
     [p.rows],
   );
 
@@ -286,7 +298,7 @@ function SummaryPage() {
 
   const lastValue = history.at(-1)?.value ?? 0;
   // The performance history leaves out cash, so compare it with the cost of the holdings alone.
-  const gainPct = p.cost > 0 ? (lastValue / p.cost - 1) * 100 : 0;
+  const gainPct = history.length && p.cost > 0 ? (lastValue / p.cost - 1) * 100 : null;
 
   return (
     <AppShell>
@@ -305,6 +317,7 @@ function SummaryPage() {
           {holdings.length === 0 && (
             <div className="mt-1 text-xs text-text-muted">No holdings yet</div>
           )}
+          <UnpricedNote rows={p.unpriced} />
 
           <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-hairline pt-5">
             <KpiRow label="Market value" value={fmtGBP(p.marketValue)} />
@@ -334,11 +347,13 @@ function SummaryPage() {
                 <div className="num text-2xl font-semibold text-text-strong">
                   {historyFetching && history.length === 0 ? (
                     <span className="inline-block h-7 w-28 animate-pulse rounded bg-[var(--surface-elevated)] align-middle" />
-                  ) : (
+                  ) : history.length ? (
                     fmtGBP(lastValue)
+                  ) : (
+                    "—"
                   )}
                 </div>
-                {(!historyFetching || history.length > 0) && (
+                {gainPct !== null && (
                   <div className={`num text-sm font-medium ${dirClass(gainPct)}`}>
                     {fmtPct(gainPct)} vs cost
                   </div>
@@ -446,7 +461,7 @@ function SummaryPage() {
                 />
                 <YAxis
                   domain={[perfYMin, perfYMax]}
-                  tickFormatter={(v) => `£${(v / 1000).toFixed(1)}k`}
+                  tickFormatter={fmtAxisGBP}
                   tick={CHART_TICK}
                   axisLine={false}
                   tickLine={false}
@@ -475,7 +490,7 @@ function SummaryPage() {
                     stroke="var(--down)"
                     strokeDasharray="4 4"
                     label={{
-                      value: `Cost £${(p.cost / 1000).toFixed(1)}k`,
+                      value: `Cost ${fmtAxisGBP(p.cost)}`,
                       fill: "var(--down)",
                       fontSize: 10,
                       position: "insideTopLeft",
@@ -528,7 +543,7 @@ function SummaryPage() {
             Returns by period
           </h2>
           <p className="mt-1 text-xs text-text-muted">
-            Market return of your current holdings over each trailing window. Excludes cash.
+            How much what you own now has moved over each period. Leaves out cash.
           </p>
         </div>
         <div className="grid grid-cols-1 gap-px bg-[var(--hairline)] sm:grid-cols-5">
@@ -544,171 +559,173 @@ function SummaryPage() {
       </section>
 
       {/* CHART GRID */}
-      <section className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
-        <Card title="Sector breakdown" subtitle="By market value">
-          <div className="h-[200px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  rootTabIndex={-1}
-                  data={sectorData}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={42}
-                  outerRadius={78}
-                  paddingAngle={1}
-                  stroke="var(--surface-card)"
-                  strokeWidth={2}
-                  activeShape={(props: object) => (
-                    <Sector {...(props as ComponentProps<typeof Sector>)} />
-                  )}
+      {p.marketValue > 0 && (
+        <section className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
+          <Card title="Sector breakdown" subtitle="By market value">
+            <div className="h-[200px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    rootTabIndex={-1}
+                    data={sectorData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={42}
+                    outerRadius={78}
+                    paddingAngle={1}
+                    stroke="var(--surface-card)"
+                    strokeWidth={2}
+                    activeShape={(props: object) => (
+                      <Sector {...(props as ComponentProps<typeof Sector>)} />
+                    )}
+                  >
+                    {sectorData.map((s) => (
+                      <Cell key={s.name} fill={s.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={CHART_TOOLTIP_ITEM}
+                    labelStyle={CHART_TOOLTIP_LABEL}
+                    formatter={(v: number, _n, item) => [fmtGBP(v), item?.payload?.name]}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto text-[13px]">
+              {sectorData.map((s) => (
+                <li key={s.name} className="flex items-center gap-2 truncate">
+                  <span className="size-2 rounded-full shrink-0" style={{ background: s.color }} />
+                  <span className="truncate text-text-muted">{s.name}</span>
+                  <span className="num ml-auto text-text-body">
+                    {p.marketValue > 0 ? ((s.value / p.marketValue) * 100).toFixed(1) : "0.0"}%
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+
+          <Card title="Stock breakdown" subtitle="Market value per holding">
+            <div className="h-[200px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    rootTabIndex={-1}
+                    data={stockData}
+                    dataKey="value"
+                    nameKey="ticker"
+                    innerRadius={42}
+                    outerRadius={78}
+                    paddingAngle={1}
+                    stroke="var(--surface-card)"
+                    strokeWidth={2}
+                    activeShape={(props: object) => (
+                      <Sector {...(props as ComponentProps<typeof Sector>)} />
+                    )}
+                  >
+                    {stockData.map((s) => (
+                      <Cell key={s.ticker} fill={s.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={CHART_TOOLTIP_ITEM}
+                    labelStyle={CHART_TOOLTIP_LABEL}
+                    formatter={(v: number, _n, item) => [fmtGBP(v), item?.payload?.name]}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto text-[13px]">
+              {stockData.map((s) => (
+                <li key={s.ticker} className="flex items-center gap-2 truncate">
+                  <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} />
+                  <span className="truncate text-text-muted">{s.name}</span>
+                  <span className="num ml-auto text-text-body">
+                    {p.marketValue > 0 ? ((s.value / p.marketValue) * 100).toFixed(1) : "0.0"}%
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+
+          <Card title="Top movers (Day)" subtitle="Day change %">
+            <div className="h-[260px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={moversData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
                 >
-                  {sectorData.map((s) => (
-                    <Cell key={s.name} fill={s.color} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={CHART_TOOLTIP_STYLE}
-                  itemStyle={CHART_TOOLTIP_ITEM}
-                  labelStyle={CHART_TOOLTIP_LABEL}
-                  formatter={(v: number, _n, item) => [fmtGBP(v), item?.payload?.name]}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
-            {sectorData.map((s) => (
-              <li key={s.name} className="flex items-center gap-2 truncate">
-                <span className="size-2 rounded-full shrink-0" style={{ background: s.color }} />
-                <span className="truncate text-text-muted">{s.name}</span>
-                <span className="num ml-auto text-text-body">
-                  {((s.value / p.marketValue) * 100).toFixed(1)}%
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
+                  <XAxis type="number" hide />
+                  <YAxis
+                    dataKey="name"
+                    type="category"
+                    width={110}
+                    tick={CHART_TICK}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={CHART_TOOLTIP_ITEM}
+                    labelStyle={CHART_TOOLTIP_LABEL}
+                    formatter={(v: number) => [`${v >= 0 ? "+" : ""}${v.toFixed(2)}%`, "Day"]}
+                    cursor={{ fill: "rgba(0,0,0,0.04)" }}
+                  />
+                  <ReferenceLine x={0} stroke={CHART_GRID} />
+                  <Bar dataKey="pct" shape={DotBar}>
+                    {moversData.map((m) => (
+                      <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
 
-        <Card title="Stock breakdown" subtitle="Market value per holding">
-          <div className="h-[200px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  rootTabIndex={-1}
-                  data={stockData}
-                  dataKey="value"
-                  nameKey="ticker"
-                  innerRadius={42}
-                  outerRadius={78}
-                  paddingAngle={1}
-                  stroke="var(--surface-card)"
-                  strokeWidth={2}
-                  activeShape={(props: object) => (
-                    <Sector {...(props as ComponentProps<typeof Sector>)} />
-                  )}
+          <Card title="Top movers (YTD)" subtitle="Year to date (%)">
+            <div className="h-[260px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={ytdMoversData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
                 >
-                  {stockData.map((s) => (
-                    <Cell key={s.ticker} fill={s.color} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={CHART_TOOLTIP_STYLE}
-                  itemStyle={CHART_TOOLTIP_ITEM}
-                  labelStyle={CHART_TOOLTIP_LABEL}
-                  formatter={(v: number, _n, item) => [fmtGBP(v), item?.payload?.name]}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
-            {stockData.map((s) => (
-              <li key={s.ticker} className="flex items-center gap-2 truncate">
-                <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} />
-                <span className="truncate text-text-muted">{s.name}</span>
-                <span className="num ml-auto text-text-body">
-                  {p.marketValue > 0 ? ((s.value / p.marketValue) * 100).toFixed(1) : "0.0"}%
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        <Card title="Top movers (Day)" subtitle="Day change %">
-          <div className="h-[260px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={moversData}
-                layout="vertical"
-                margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
-              >
-                <XAxis type="number" hide />
-                <YAxis
-                  dataKey="name"
-                  type="category"
-                  width={110}
-                  tick={CHART_TICK}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={CHART_TOOLTIP_STYLE}
-                  itemStyle={CHART_TOOLTIP_ITEM}
-                  labelStyle={CHART_TOOLTIP_LABEL}
-                  formatter={(v: number) => [`${v >= 0 ? "+" : ""}${v.toFixed(2)}%`, "Day"]}
-                  cursor={{ fill: "rgba(0,0,0,0.04)" }}
-                />
-                <ReferenceLine x={0} stroke={CHART_GRID} />
-                <Bar dataKey="pct" shape={DotBar}>
-                  {moversData.map((m) => (
-                    <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
-        <Card title="Top movers (YTD)" subtitle="Year to date (%)">
-          <div className="h-[260px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={ytdMoversData}
-                layout="vertical"
-                margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
-              >
-                <XAxis type="number" hide />
-                <YAxis
-                  dataKey="name"
-                  type="category"
-                  width={110}
-                  tick={CHART_TICK}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={CHART_TOOLTIP_STYLE}
-                  itemStyle={CHART_TOOLTIP_ITEM}
-                  labelStyle={CHART_TOOLTIP_LABEL}
-                  formatter={(v: number) => [`${v >= 0 ? "+" : ""}${v.toFixed(2)}%`, "YTD"]}
-                  cursor={{ fill: "rgba(0,0,0,0.04)" }}
-                />
-                <ReferenceLine x={0} stroke={CHART_GRID} />
-                <Bar dataKey="pct" shape={DotBar}>
-                  {ytdMoversData.map((m) => (
-                    <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-      </section>
+                  <XAxis type="number" hide />
+                  <YAxis
+                    dataKey="name"
+                    type="category"
+                    width={110}
+                    tick={CHART_TICK}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={CHART_TOOLTIP_STYLE}
+                    itemStyle={CHART_TOOLTIP_ITEM}
+                    labelStyle={CHART_TOOLTIP_LABEL}
+                    formatter={(v: number) => [`${v >= 0 ? "+" : ""}${v.toFixed(2)}%`, "YTD"]}
+                    cursor={{ fill: "rgba(0,0,0,0.04)" }}
+                  />
+                  <ReferenceLine x={0} stroke={CHART_GRID} />
+                  <Bar dataKey="pct" shape={DotBar}>
+                    {ytdMoversData.map((m) => (
+                      <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+        </section>
+      )}
 
       {/* HOLDINGS TABLE */}
       <section className="mt-8 rounded-sm border border-hairline bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-6 py-4">
           <div>
-            <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">Positions</h2>
+            <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">Holdings</h2>
           </div>
           <div className="flex items-center gap-3">
             <Button onClick={() => setAddOpen(true)}>
@@ -723,7 +740,7 @@ function SummaryPage() {
             <TableHeader>
               <TableRow>
                 <TableHead className="pl-6 text-[var(--brand-periwinkle)]" rowSpan={2}>
-                  Positions
+                  Name
                 </TableHead>
                 <TableHead className="text-right" rowSpan={2}>
                   Units held
@@ -753,7 +770,7 @@ function SummaryPage() {
               {grouped.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={8} className="px-6 py-10 text-center text-text-muted">
-                    No holdings yet — click &ldquo;Add holding&rdquo; to get started.
+                    No holdings yet. Press “Add holding” to put in your first one.
                   </TableCell>
                 </TableRow>
               )}
@@ -774,7 +791,7 @@ function SummaryPage() {
                           : "text-[var(--text-muted)]"
                       }`}
                     >
-                      {g.bucket === "Stock" ? "Stocks" : g.bucket} · {g.rows.length}
+                      {g.bucket === "Stock" ? "Stocks" : "Funds"} · {g.rows.length}
                     </TableCell>
                   </TableRow>
                   {g.rows.map((r) => {
@@ -793,13 +810,21 @@ function SummaryPage() {
                             {r.name}
                           </Link>
                           <span className="font-mono text-[13px] text-text-muted">{r.ticker}</span>
+                          {r.priced && (
+                            <div className="num mt-0.5 whitespace-nowrap text-[13px] text-text-body sm:hidden">
+                              {fmtGBP(r.marketValueGBP)}{" "}
+                              <span className={dirClass(r.unrealisedPct)}>
+                                {fmtPct(r.unrealisedPct, 1)}
+                              </span>
+                            </div>
+                          )}
                         </TableCell>
                         <TableNumericCell className="text-text-body">{unitsFmt}</TableNumericCell>
                         <TableNumericCell className="text-text-body">
                           {r.lastPrice > 0 ? fmtPrice(r.lastPrice, r.currency) : "—"}
                         </TableNumericCell>
                         <TableNumericCell className="text-text-body">
-                          {fmtGBP(r.marketValueGBP)}
+                          {r.priced ? fmtGBP(r.marketValueGBP) : "—"}
                         </TableNumericCell>
                         <TableNumericCell className="text-text-body">
                           {fmtGBP(r.costGBP)}
@@ -807,10 +832,10 @@ function SummaryPage() {
                         <TableNumericCell
                           className={`border-l border-[var(--hairline)] ${dirClass(r.unrealisedGL)}`}
                         >
-                          {fmtGBPSigned(r.unrealisedGL)}
+                          {r.priced ? fmtGBPSigned(r.unrealisedGL) : "—"}
                         </TableNumericCell>
                         <TableNumericCell className={dirClass(r.unrealisedPct)}>
-                          {fmtPct(r.unrealisedPct)}
+                          {r.priced ? fmtPct(r.unrealisedPct) : "—"}
                         </TableNumericCell>
                         <TableCell className="bg-surface pr-4 md:sticky md:right-0 md:z-[1]">
                           <RowActions

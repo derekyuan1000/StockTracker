@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
 
 export const Route = createFileRoute("/login")({
+  head: () => ({ meta: [{ title: "Sign in — StockTracker" }] }),
   validateSearch: (s: Record<string, unknown>): { next?: string; mode?: "signup" } => ({
     ...(typeof s.next === "string" && /^\/[a-z]/.test(s.next) ? { next: s.next } : {}),
     ...(s.mode === "signup" ? { mode: "signup" as const } : {}),
@@ -135,6 +136,8 @@ function LoginPage() {
           setVerifyEmail(email);
         }
       }
+    } catch {
+      setError("We couldn’t reach the server. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -147,6 +150,8 @@ function LoginPage() {
       setVerifyEmail(email);
       setUnverified(false);
       setError(null);
+    } catch {
+      setError("We couldn’t reach the server. Check your connection and try again.");
     } finally {
       setResendLoading(false);
     }
@@ -166,6 +171,8 @@ function LoginPage() {
       } else {
         setForgotSent(email);
       }
+    } catch {
+      setError("We couldn’t reach the server. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -176,6 +183,7 @@ function LoginPage() {
     try {
       await authClient.signIn.social({ provider, callbackURL: after });
     } catch {
+      setError("We couldn’t reach the server. Check your connection and try again.");
       setSocialLoading(null);
     }
   }

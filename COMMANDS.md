@@ -12,7 +12,6 @@ bun run dev          # start dev server at http://localhost:8080
 ```bash
 bun run build        # production build (Nitro/Vite)
 bun run build:dev    # build in development mode
-bun run preview      # preview the production build locally
 ```
 
 ## Database
@@ -21,7 +20,7 @@ bun run preview      # preview the production build locally
 bun run db:migrate        # apply pending migrations
 bun run db:generate       # generate a new migration after schema changes
 bun run db:studio         # open Drizzle Studio (visual DB explorer)
-bun run db:reset          # wipe and re-migrate (destructive — local only)
+bun run db:reset          # delete everything (destructive, local only)
 bun run db:backfill-names # backfill display names on existing records
 bun run db:backfill-owner # set the portfolio owner flag on existing records
 ```

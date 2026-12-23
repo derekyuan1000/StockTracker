@@ -12,6 +12,8 @@ export interface Quote {
    * can price foreign holdings correctly.
    */
   currency: string;
+  /** An ETF or other fund rather than a company. */
+  isFund?: boolean;
   lastPrice: number;
   prevClose: number;
   dayLow: number;
@@ -50,7 +52,6 @@ export interface Fundamentals {
   debtToEquity?: number;
   currentRatio?: number;
   roe?: number;
-  roic?: number;
   targetP?: number;
   sector?: string;
   quoteType?: string;

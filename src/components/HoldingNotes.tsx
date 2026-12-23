@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { saveNotes } from "@/fns/holdings";
 
 const LIMIT = 5000;
+export const DRAFTS = "st-note-draft:";
 
 /** Why someone owns a share, and what would change their mind. */
 export function HoldingNotes({
@@ -19,11 +20,34 @@ export function HoldingNotes({
   const queryClient = useQueryClient();
   const [why, setWhy] = useState(thesis);
   const [risk, setRisk] = useState(bearCase);
+  // Kept in this tab until they're saved, so leaving the page doesn't lose them.
+  const draftKey = `${DRAFTS}${ticker}`;
+  useEffect(() => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
+      if (typeof draft?.why === "string") setWhy(draft.why);
+      if (typeof draft?.risk === "string") setRisk(draft.risk);
+    } catch {
+      // Drafts are a convenience, so carry on without one.
+    }
+  }, [draftKey]);
+  function keep(next: { why: string; risk: string }) {
+    setWhy(next.why);
+    setRisk(next.risk);
+    try {
+      if (next.why.trim() === thesis && next.risk.trim() === bearCase)
+        sessionStorage.removeItem(draftKey);
+      else sessionStorage.setItem(draftKey, JSON.stringify(next));
+    } catch {
+      // As above.
+    }
+  }
   const changed = why.trim() !== thesis || risk.trim() !== bearCase;
 
   const save = useMutation({
     mutationFn: () => saveNotes({ data: { ticker, thesis: why.trim(), bearCase: risk.trim() } }),
     onSuccess: async () => {
+      sessionStorage.removeItem(draftKey);
       await queryClient.invalidateQueries({ queryKey: ["portfolio"] });
       toast.success("Notes saved");
     },
@@ -47,8 +71,8 @@ export function HoldingNotes({
         )}
       </div>
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-        <Note label="Why I own it" value={why} onChange={setWhy} />
-        <Note label="What could go wrong" value={risk} onChange={setRisk} />
+        <Note label="Why I own it" value={why} onChange={(v) => keep({ why: v, risk })} />
+        <Note label="What could go wrong" value={risk} onChange={(v) => keep({ why, risk: v })} />
       </div>
     </form>
   );

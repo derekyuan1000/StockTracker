@@ -1,17 +1,11 @@
-import { getFxRate } from "@/server/market/fx";
+import { findFxRate } from "@/server/market/fx";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import {
-  holdings,
-  lots,
-  portfolioMeta,
-  quoteCache,
-  trades,
-  userSettings,
-} from "@/server/db/schema";
+import { holdings, lots, portfolioMeta, trades, userSettings } from "@/server/db/schema";
 import { user } from "@/server/db/auth-schema";
-import { fetchHistory, fetchTickerTape } from "@/server/market/yahoo";
+import { fetchQuote, fetchTickerTape } from "@/server/market/yahoo";
 import * as portfolioService from "@/server/services/portfolio";
+import { costInPounds, pricesInPounds } from "./series";
 import type { PeriodReturn } from "@/server/services/portfolio";
 import type {
   LeaderboardEntry,
@@ -32,6 +26,7 @@ export async function getPublicFeed(limit: number): Promise<PublicTrade[]> {
       units: trades.units,
       price: trades.price,
       amountGBP: trades.amountGBP,
+      currency: trades.currency,
       date: trades.date,
     })
     .from(trades)
@@ -45,100 +40,92 @@ export async function getPublicFeed(limit: number): Promise<PublicTrade[]> {
 
 // ─── getPublicLeaderboard ─────────────────────────────────────────────────────
 
-export async function getPublicLeaderboard(): Promise<LeaderboardEntry[]> {
-  const publicUsers = await db
+let board: { at: number; entries: Promise<LeaderboardEntry[]> } | null = null;
+
+/** Public portfolios by total gain. Kept for five minutes, since it prices everyone's holdings. */
+export function getPublicLeaderboard(): Promise<LeaderboardEntry[]> {
+  if (board && Date.now() - board.at < 5 * 60_000) {
+    // Someone may have gone private since.
+    return board.entries.then(async (entries) => {
+      const open = new Set((await publicUsers()).map((u) => u.userId));
+      return entries.filter((e) => open.has(e.userId));
+    });
+  }
+  const entries = buildLeaderboard();
+  board = { at: Date.now(), entries };
+  entries.catch(() => (board = null));
+  return entries;
+}
+
+const publicUsers = () =>
+  db
     .select({ userId: userSettings.userId, displayName: user.name })
     .from(userSettings)
     .innerJoin(user, eq(user.id, userSettings.userId))
     .where(eq(userSettings.portfolioPublic, true));
 
-  if (!publicUsers.length) return [];
-
+async function buildLeaderboard(): Promise<LeaderboardEntry[]> {
   const entries = await Promise.all(
-    publicUsers.map(async ({ userId, displayName }) => {
-      const [buyRows, [meta], holdingRows, lotRows] = await Promise.all([
-        db
-          .select({ amountGBP: trades.amountGBP })
-          .from(trades)
-          .where(and(eq(trades.userId, userId), eq(trades.type, "buy"))),
-        db.select().from(portfolioMeta).where(eq(portfolioMeta.userId, userId)).limit(1),
-        db
-          .select({ ticker: holdings.ticker, currency: holdings.currency })
-          .from(holdings)
-          .where(eq(holdings.userId, userId)),
-        db
-          .select({ ticker: lots.ticker, units: lots.units, buyPrice: lots.buyPrice })
-          .from(lots)
-          .where(eq(lots.userId, userId)),
+    (await publicUsers()).map(({ userId, displayName }) =>
+      leaderboardEntry(userId, displayName).catch((e) => {
+        // One person's trouble shouldn't empty the list for everyone.
+        console.error("[leaderboard]", e);
+        return null;
+      }),
+    ),
+  );
+  return entries
+    .filter((e): e is LeaderboardEntry => !!e && (e.costGBP > 0 || e.gainGBP !== 0))
+    .sort((a, b) => b.gainPct - a.gainPct);
+}
+
+async function leaderboardEntry(userId: string, displayName: string): Promise<LeaderboardEntry> {
+  const [buyRows, [meta], holdingRows, lotRows] = await Promise.all([
+    db
+      .select({ amountGBP: trades.amountGBP })
+      .from(trades)
+      .where(and(eq(trades.userId, userId), eq(trades.type, "buy"))),
+    db.select().from(portfolioMeta).where(eq(portfolioMeta.userId, userId)).limit(1),
+    db.select().from(holdings).where(eq(holdings.userId, userId)),
+    db.select().from(lots).where(eq(lots.userId, userId)),
+  ]);
+
+  let unrealised = 0;
+  let now = 0;
+  let monthAgo = 0;
+  let yearAgo = 0;
+  await Promise.all(
+    holdingRows.map(async (h) => {
+      const mine = lotRows.filter((l) => l.ticker === h.ticker);
+      const units = mine.reduce((n, l) => n + l.units, 0);
+      const [quote, rate, month, year, costs] = await Promise.all([
+        fetchQuote(h.ticker).catch(() => null),
+        findFxRate(h.currency),
+        pricesInPounds(h.ticker, h.currency, "1M"),
+        pricesInPounds(h.ticker, h.currency, "1Y"),
+        Promise.all(mine.map((l) => costInPounds(l, h.currency))),
       ]);
-
-      const totalInvestedGBP = buyRows.reduce((sum, t) => sum + t.amountGBP, 0);
-      const realisedGL = meta?.realisedGL ?? 0;
-
-      const lotsByTicker = new Map<string, { units: number; buyPrice: number }[]>();
-      for (const lot of lotRows) {
-        const arr = lotsByTicker.get(lot.ticker) ?? [];
-        arr.push({ units: lot.units, buyPrice: lot.buyPrice });
-        lotsByTicker.set(lot.ticker, arr);
-      }
-
-      let unrealisedGL = 0;
-      let valueNow = 0,
-        value1M = 0,
-        value1Y = 0;
-
-      await Promise.all(
-        holdingRows.map(async (h) => {
-          const tickerLots = lotsByTicker.get(h.ticker) ?? [];
-          const totalUnits = tickerLots.reduce((s, l) => s + l.units, 0);
-          if (totalUnits <= 0) return;
-          const avgBuyP = tickerLots.reduce((s, l) => s + l.buyPrice * l.units, 0) / totalUnits;
-
-          const [cachedQuote, hist1M, hist1Y] = await Promise.all([
-            db
-              .select({ payload: quoteCache.payload })
-              .from(quoteCache)
-              .where(and(eq(quoteCache.ticker, h.ticker), eq(quoteCache.kind, "quote")))
-              .limit(1)
-              .then(([r]) => r),
-            fetchHistory(h.ticker, "1M"),
-            fetchHistory(h.ticker, "1Y"),
-          ]);
-
-          let lastPrice = avgBuyP;
-          if (cachedQuote?.payload) {
-            const q = cachedQuote.payload as Record<string, unknown>;
-            if (typeof q.lastPrice === "number" && q.lastPrice > 0) lastPrice = q.lastPrice;
-          }
-
-          const divisor = 1 / (await getFxRate(h.currency)); // native units per pound
-          unrealisedGL += (lastPrice * totalUnits) / divisor - (avgBuyP * totalUnits) / divisor;
-          valueNow += (lastPrice * totalUnits) / divisor;
-          value1M += ((hist1M[0]?.close ?? lastPrice) * totalUnits) / divisor;
-          value1Y += ((hist1Y[0]?.close ?? lastPrice) * totalUnits) / divisor;
-        }),
-      );
-
-      const totalGainGBP = realisedGL + unrealisedGL;
-      const gainPct = totalInvestedGBP > 0 ? (totalGainGBP / totalInvestedGBP) * 100 : 0;
-      const monthGainPct = value1M > 0 ? ((valueNow - value1M) / value1M) * 100 : null;
-      const yearGainPct = value1Y > 0 ? ((valueNow - value1Y) / value1Y) * 100 : null;
-
-      return {
-        displayName: displayName ?? "Anonymous",
-        userId,
-        costGBP: totalInvestedGBP,
-        gainGBP: totalGainGBP,
-        gainPct,
-        monthGainPct,
-        yearGainPct,
-      };
+      // Without a price it counts as neither a gain nor a loss.
+      if (!units || !quote || !rate) return;
+      const price = quote.lastPrice * rate;
+      unrealised += price * units - costs.reduce((a, b) => a + b, 0);
+      now += price * units;
+      monthAgo += (month[0]?.close ?? price) * units;
+      yearAgo += (year[0]?.close ?? price) * units;
     }),
   );
 
-  return entries
-    .filter((e) => e.costGBP > 0 || e.gainGBP !== 0)
-    .sort((a, b) => b.gainPct - a.gainPct);
+  const invested = buyRows.reduce((sum, t) => sum + t.amountGBP, 0);
+  const gain = (meta?.realisedGL ?? 0) + unrealised;
+  return {
+    displayName: displayName || "Anonymous",
+    userId,
+    costGBP: invested,
+    gainGBP: gain,
+    gainPct: invested > 0 ? (gain / invested) * 100 : 0,
+    monthGainPct: monthAgo > 0 ? (now / monthAgo - 1) * 100 : null,
+    yearGainPct: yearAgo > 0 ? (now / yearAgo - 1) * 100 : null,
+  };
 }
 
 // ─── getPublicProfile ─────────────────────────────────────────────────────────
@@ -160,7 +147,7 @@ export async function getPublicProfile(userId: string): Promise<PublicProfile | 
 
   if (!userData) return null;
 
-  const [tradeRows, buyRows, [meta]] = await Promise.all([
+  const [tradeRows, buyRows, [meta], tradeCount] = await Promise.all([
     db
       .select({
         displayName: user.name,
@@ -170,6 +157,7 @@ export async function getPublicProfile(userId: string): Promise<PublicProfile | 
         units: trades.units,
         price: trades.price,
         amountGBP: trades.amountGBP,
+        currency: trades.currency,
         date: trades.date,
       })
       .from(trades)
@@ -182,6 +170,7 @@ export async function getPublicProfile(userId: string): Promise<PublicProfile | 
       .from(trades)
       .where(and(eq(trades.userId, userId), eq(trades.type, "buy"))),
     db.select().from(portfolioMeta).where(eq(portfolioMeta.userId, userId)).limit(1),
+    db.$count(trades, and(eq(trades.userId, userId), inArray(trades.type, ["buy", "sell"]))),
   ]);
 
   return {
@@ -191,7 +180,7 @@ export async function getPublicProfile(userId: string): Promise<PublicProfile | 
     stats: {
       totalInvestedGBP: buyRows.reduce((sum, t) => sum + t.amountGBP, 0),
       realisedGL: meta?.realisedGL ?? 0,
-      tradeCount: tradeRows.length,
+      tradeCount,
     },
   };
 }
@@ -215,7 +204,16 @@ async function checkPublic(userId: string): Promise<boolean> {
 
 export async function getPublicPortfolioData(userId: string) {
   if (!(await checkPublic(userId))) return null;
-  return portfolioService.getPortfolio(userId);
+  const { holdings: list, realisedGL } = await portfolioService.getPortfolio(userId);
+  return {
+    // Notes, targets and cash are the owner's business, so they never leave the server.
+    holdings: list.map(({ thesis: _t, bearCase: _b, allocTarget: _a, ...h }) => ({
+      ...h,
+      allocTarget: 0,
+    })),
+    cashGBP: 0,
+    realisedGL,
+  };
 }
 
 export async function getPublicPortfolioHistoryData(

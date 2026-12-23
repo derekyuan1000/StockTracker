@@ -18,12 +18,11 @@ import { ChartSkeleton } from "@/components/Skeletons";
 import { EmptyState } from "@/components/EmptyState";
 import { CorrelationMatrix } from "@/components/CorrelationMatrix";
 import { AiInsights } from "@/components/AiInsights";
-import { RebalancePanel } from "@/components/RebalancePanel";
 import { getAnalysis } from "@/fns/analysis";
 import { getPortfolio } from "@/fns/holdings";
-import { compute } from "@stocktracker/shared";
 import { fmtGBP } from "@/lib/format";
 import { BarChart3 } from "lucide-react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { DotBar } from "@/components/Dots";
 import {
   PALETTE,
@@ -72,7 +71,12 @@ function AnalysisPage() {
     queryFn: () => getPortfolio(),
   });
 
-  const { data: analysis, isLoading } = useQuery({
+  const {
+    data: analysis,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["analysis", range, benchmark],
     queryFn: () => getAnalysis({ data: { range, benchmark: benchmark || undefined } }),
     staleTime: 5 * 60_000,
@@ -83,11 +87,6 @@ function AnalysisPage() {
     () =>
       [...(analysis?.attribution.byHolding ?? [])].sort((a, b) => b.contribution - a.contribution),
     [analysis],
-  );
-
-  const computed = useMemo(
-    () => compute(portfolio?.holdings ?? [], portfolio?.cashGBP ?? 0),
-    [portfolio],
   );
 
   return (
@@ -133,6 +132,8 @@ function AnalysisPage() {
           <ChartSkeleton height={280} />
           <ChartSkeleton height={200} />
         </div>
+      ) : isError ? (
+        <LoadFailed onRetry={() => void refetch()} />
       ) : !analysis || !portfolio?.holdings.length ? (
         <div className="mt-16">
           <EmptyState
@@ -229,7 +230,8 @@ function AnalysisPage() {
                 <CorrelationMatrix
                   tickers={analysis.diversification.correlation.tickers}
                   labels={analysis.diversification.correlation.tickers.map(
-                    (t) => computed.rows.find((r) => r.ticker === t)?.name ?? t.replace(".L", ""),
+                    (t) =>
+                      portfolio.holdings.find((r) => r.ticker === t)?.name ?? t.replace(".L", ""),
                   )}
                   matrix={analysis.diversification.correlation.matrix}
                 />
@@ -338,11 +340,6 @@ function AnalysisPage() {
                 </ResponsiveContainer>
               </div>
             )}
-          </Section>
-
-          {/* Rebalancing */}
-          <Section title="Rebalancing" subtitle="Suggested trades to reach target allocation">
-            <RebalancePanel rows={computed.rows} />
           </Section>
         </div>
       )}

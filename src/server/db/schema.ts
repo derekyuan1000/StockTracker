@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   foreignKey,
+  index,
   integer,
   primaryKey,
   real,
@@ -46,6 +47,12 @@ export const lots = sqliteTable(
     units: real("units").notNull(),
     buyPrice: real("buy_price").notNull(), // pence
     dateBought: text("date_bought").notNull(), // YYYY-MM-DD
+    // What it cost in pounds at the time. Null on rows saved before this was kept.
+    costGBP: real("cost_gbp"),
+    // Whether the money came out of the cash tracked here. Null when we never asked.
+    paidFromCash: integer("paid_from_cash", { mode: "boolean" }),
+    // Date of the last share split already applied to units and buyPrice.
+    splitDate: text("split_date"),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .default(sql`(unixepoch())`),
@@ -56,6 +63,7 @@ export const lots = sqliteTable(
       foreignColumns: [holdings.userId, holdings.ticker],
       name: "lots_holdings_user_ticker_fk",
     }).onDelete("cascade"),
+    index("lots_user_id_idx").on(t.userId),
   ],
 );
 
@@ -94,33 +102,43 @@ export const portfolioMeta = sqliteTable(
 );
 
 // Individual cash deposits and withdrawals
-export const cashFlows = sqliteTable("cash_flows", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: text("user_id").notNull(),
-  type: text("type", { enum: ["deposit", "withdrawal"] }).notNull(),
-  amountGBP: real("amount_gbp").notNull(),
-  note: text("note").notNull().default(""),
-  date: text("date").notNull(), // YYYY-MM-DD
-  createdAt: integer("created_at", { mode: "timestamp" })
-    .notNull()
-    .default(sql`(unixepoch())`),
-});
+export const cashFlows = sqliteTable(
+  "cash_flows",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: text("user_id").notNull(),
+    type: text("type", { enum: ["deposit", "withdrawal"] }).notNull(),
+    amountGBP: real("amount_gbp").notNull(),
+    note: text("note").notNull().default(""),
+    date: text("date").notNull(), // YYYY-MM-DD
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (t) => [index("cash_flows_user_id_idx").on(t.userId)],
+);
 
 // All historical transactions (BUY/SELL/DEPOSIT/FEE) recorded at import time or on manual add
-export const trades = sqliteTable("trades", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: text("user_id").notNull(),
-  type: text("type", { enum: ["buy", "sell", "deposit", "fee"] }).notNull(),
-  ticker: text("ticker").notNull().default(""),
-  name: text("name").notNull().default(""),
-  units: real("units").notNull().default(0),
-  price: real("price").notNull().default(0),
-  amountGBP: real("amount_gbp").notNull(),
-  date: text("date").notNull(), // YYYY-MM-DD
-  createdAt: integer("created_at", { mode: "timestamp" })
-    .notNull()
-    .default(sql`(unixepoch())`),
-});
+export const trades = sqliteTable(
+  "trades",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: text("user_id").notNull(),
+    type: text("type", { enum: ["buy", "sell", "deposit", "fee"] }).notNull(),
+    ticker: text("ticker").notNull().default(""),
+    name: text("name").notNull().default(""),
+    units: real("units").notNull().default(0),
+    price: real("price").notNull().default(0),
+    amountGBP: real("amount_gbp").notNull(),
+    // Currency of `price`. Null on rows saved before this was kept.
+    currency: text("currency"),
+    date: text("date").notNull(), // YYYY-MM-DD
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (t) => [index("trades_user_id_idx").on(t.userId)],
+);
 
 // Per-user settings: public/private toggle, theme preference, onboarding flag
 export const userSettings = sqliteTable("user_settings", {

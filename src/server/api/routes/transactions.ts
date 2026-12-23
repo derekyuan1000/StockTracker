@@ -1,6 +1,5 @@
 import type { RouteEntry } from "../router";
 import * as txns from "@/server/services/transactions";
-import { AddTradeSchema } from "@stocktracker/api-contracts";
 
 export const transactionsRoutes: RouteEntry[] = [
   {
@@ -14,16 +13,6 @@ export const transactionsRoutes: RouteEntry[] = [
     pattern: "/api/v1/trades",
     requireAuth: true,
     handler: async ({ userId }) => txns.getTrades(userId!),
-  },
-  {
-    method: "POST",
-    pattern: "/api/v1/trades",
-    requireAuth: true,
-    handler: async ({ request, userId }) => {
-      const body = AddTradeSchema.parse(await request.json());
-      await txns.addTrade(userId!, body);
-      return { ok: true };
-    },
   },
   {
     method: "DELETE",

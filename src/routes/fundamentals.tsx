@@ -1,6 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { z } from "zod";
 import {
   Bar,
@@ -14,7 +14,6 @@ import {
 } from "recharts";
 import { Button } from "@/components/ui/button";
 import { AppShell } from "@/components/AppShell";
-import { useTheme } from "@/components/ThemeProvider";
 import { HoldingNotes } from "@/components/HoldingNotes";
 import { StockChart } from "@/components/StockChart";
 import {
@@ -43,6 +42,8 @@ import {
 import {
   dirClass,
   fmtCompact,
+  fmtDate,
+  fmtHeld,
   fmtGBP,
   fmtGBPSigned,
   fmtMarketTime,
@@ -75,8 +76,6 @@ export const Route = createFileRoute("/fundamentals")({
 });
 
 function FundamentalsPage() {
-  const { resolvedTheme } = useTheme();
-  const onDark = resolvedTheme === "dark";
   const { data: portfolio } = useQuery({
     queryKey: ["portfolio"],
     queryFn: () => getPortfolio(),
@@ -84,11 +83,12 @@ function FundamentalsPage() {
 
   const holdings = portfolio?.holdings ?? [];
   const { ticker } = Route.useSearch();
-  const [current, setCurrent] = useState<string>(ticker ?? holdings[0]?.ticker ?? "");
-  const h = useMemo(
-    () => holdings.find((x) => x.ticker === current) ?? holdings[0],
-    [holdings, current],
-  );
+  const navigate = useNavigate({ from: Route.fullPath });
+  // The address decides which one is shown, so links, search and Back all work.
+  const asked = ticker?.toUpperCase();
+  const h = asked ? holdings.find((x) => x.ticker === asked) : holdings[0];
+  const current = h?.ticker ?? "";
+  const setCurrent = (next: string) => void navigate({ search: { ticker: next } });
 
   const { data: news = [] } = useQuery({
     queryKey: ["news", current],
@@ -112,7 +112,8 @@ function FundamentalsPage() {
   const { mutateAsync: refreshCache, isPending: refreshing } = useMutation({
     mutationFn: () => clearFundamentalsCache({ data: { ticker: current } }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["portfolio"] });
+      for (const key of ["portfolio", "history", "news", "earnings"])
+        void queryClient.invalidateQueries({ queryKey: [key] });
       toast.success("Data refreshed");
     },
     onError: () => toast.error("Refresh failed"),
@@ -177,10 +178,18 @@ function FundamentalsPage() {
         <div className="mb-8">
           <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Fundamentals</h1>
           <p className="mt-2 max-w-xl text-[15px] text-text-muted">
-            Add a holding and you&rsquo;ll see its price, earnings, dividends and news here.
+            {asked && holdings.length > 0
+              ? `You don’t own ${asked}, so it isn’t here. This page covers what you own.`
+              : "Add a holding and you’ll see its price, earnings, dividends and news here."}
           </p>
           <Button className="mt-6" asChild>
-            <Link to="/holdings">Go to Holdings</Link>
+            {asked && holdings.length > 0 ? (
+              <Link to="/fundamentals" search={{}}>
+                See what you own
+              </Link>
+            ) : (
+              <Link to="/holdings">Go to Holdings</Link>
+            )}
           </Button>
         </div>
       </AppShell>
@@ -339,10 +348,7 @@ function FundamentalsPage() {
               label="Avg buy price"
               v={h.avgBuyP > 0 ? fmtPrice(h.avgBuyP, h.currency) : undefined}
             />
-            <TradingStat
-              label="Hold period"
-              v={h.holdPeriodDays > 0 ? `${h.holdPeriodDays}d` : undefined}
-            />
+            <TradingStat label="Hold period" v={fmtHeld(h.holdPeriodDays)} />
           </dl>
         </div>
       </section>
@@ -371,7 +377,11 @@ function FundamentalsPage() {
         ) : (
           <SectionEmpty
             title="Dividend details"
-            message="This holding does not currently pay a dividend."
+            message={
+              h.divRateAnnual === 0
+                ? "It hasn’t paid a dividend in the last year."
+                : "No dividend data for this one."
+            }
           />
         )}
       </section>
@@ -408,7 +418,7 @@ function FundamentalsPage() {
                       <span className="rounded border border-hairline bg-[var(--surface-elevated)] px-1.5 py-0.5 font-medium">
                         {n.source}
                       </span>
-                      <span>{n.date}</span>
+                      <span>{fmtDate(n.date)}</span>
                     </div>
                   </a>
                 </li>
@@ -495,17 +505,23 @@ function PositionSummaryCard({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 pl-3">
         <h3 className="eyebrow">Your position</h3>
         <div className="flex items-baseline gap-2">
-          <span className={`num text-base font-medium ${dirClass(row.unrealisedGL)}`}>
-            {fmtGBPSigned(row.unrealisedGL)}
-          </span>
-          <span className={`num text-xs ${dirClass(row.unrealisedGL)}`}>
-            ({fmtPct(row.unrealisedPct, 1)})
-          </span>
+          {row.priced ? (
+            <>
+              <span className={`num text-base font-medium ${dirClass(row.unrealisedGL)}`}>
+                {fmtGBPSigned(row.unrealisedGL)}
+              </span>
+              <span className={`num text-xs ${dirClass(row.unrealisedGL)}`}>
+                ({fmtPct(row.unrealisedPct, 1)})
+              </span>
+            </>
+          ) : (
+            <span className="text-[13px] text-text-muted">No price right now</span>
+          )}
         </div>
       </div>
       <dl className="grid grid-cols-2 gap-x-8 gap-y-3 pl-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
-        <TradingStat label="Market value" v={fmtGBP(row.marketValueGBP)} />
-        <TradingStat label="Cost basis" v={fmtGBP(row.costGBP)} />
+        <TradingStat label="Market value" v={row.priced ? fmtGBP(row.marketValueGBP) : undefined} />
+        <TradingStat label="Cost" v={fmtGBP(row.costGBP)} />
         <TradingStat label="Units" v={fmtNum(row.units, row.units % 1 === 0 ? 0 : 4)} />
         <TradingStat
           label="Today"
@@ -660,7 +676,6 @@ function ProfitabilityCard({
         <MarginMetric label="Profit margin" raw={h.profitMargin} v={pct(h.profitMargin)} />
         <MarginMetric label="FCF yield" raw={h.fcfYield} v={pct(h.fcfYield)} />
         <MarginMetric label="ROE" raw={h.roe} v={pct(h.roe)} />
-        <MarginMetric label="ROIC" raw={h.roic} v={pct(h.roic)} />
       </div>
     </div>
   );
@@ -927,19 +942,19 @@ function DividendCard({ h }: { h: import("@stocktracker/shared").Holding }) {
       <h3 className="eyebrow mb-4">Dividend details</h3>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
         <DivStat
-          label="Annual yield"
+          label="Yield"
           v={h.divYield != null ? `${(h.divYield * 100).toFixed(2)}%` : undefined}
         />
         <DivStat
-          label="Annual rate"
+          label="Paid in the last year"
           v={h.divRateAnnual != null ? fmtPrice(h.divRateAnnual, h.currency) : undefined}
         />
         <DivStat
           label="Payout ratio"
           v={h.payoutRatio != null ? `${(h.payoutRatio * 100).toFixed(1)}%` : undefined}
         />
-        <DivStat label="Ex-div date" v={h.exDivDate} />
-        <DivStat label="Pay date" v={h.divPayDate} />
+        <DivStat label="Ex-div date" v={h.exDivDate && fmtDate(h.exDivDate)} />
+        <DivStat label="Pay date" v={h.divPayDate && fmtDate(h.divPayDate)} />
         <DivStat
           label="5Y avg yield"
           v={h.fiveYearAvgDivYield != null ? `${h.fiveYearAvgDivYield.toFixed(2)}%` : undefined}
@@ -996,17 +1011,17 @@ function TechnicalSignalsCard({
         />
         {t.sma50 != null && (
           <SignalTile
-            label="SMA 50"
+            label="50-day average"
             value={fmtPrice(t.sma50, currency, digits)}
-            sub={t.vsS50 != null ? `${fmtPct(t.vsS50, 1)} vs price` : undefined}
+            sub={t.vsS50 != null ? `price is ${fmtPct(t.vsS50, 1)}` : undefined}
             valueClass={t.vsS50 != null ? dirClass(t.vsS50) : undefined}
           />
         )}
         {t.sma200 != null && (
           <SignalTile
-            label="SMA 200"
+            label="200-day average"
             value={fmtPrice(t.sma200, currency, digits)}
-            sub={t.vsS200 != null ? `${fmtPct(t.vsS200, 1)} vs price` : undefined}
+            sub={t.vsS200 != null ? `price is ${fmtPct(t.vsS200, 1)}` : undefined}
             valueClass={t.vsS200 != null ? dirClass(t.vsS200) : undefined}
           />
         )}

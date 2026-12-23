@@ -3,12 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ConnectedApps } from "@/components/ConnectedApps";
+import { useSession } from "@/lib/auth-client";
 import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
 import { getSettings, updateSettings, type UserSettings } from "@/fns/settings";
 import type { Theme } from "@/components/ThemeProvider";
 
 export const Route = createFileRoute("/settings")({
+  head: () => ({ meta: [{ title: "Settings — StockTracker" }] }),
   component: SettingsPage,
 });
 
@@ -56,8 +58,8 @@ function Toggle({
       }`}
     >
       <span
-        className={`inline-block size-5 rounded-full bg-white transition-transform ${
-          checked ? "translate-x-5" : "translate-x-0.5"
+        className={`inline-block size-5 rounded-full transition-transform ${
+          checked ? "translate-x-5 bg-[var(--on-primary)]" : "translate-x-0.5 bg-white"
         }`}
       />
     </button>
@@ -105,9 +107,9 @@ function SettingRow({
 }
 
 const THEMES: { value: Theme; label: string; description: string }[] = [
-  { value: "dark", label: "Dark", description: "Easy on the eyes in low light" },
-  { value: "light", label: "Light", description: "Classic bright interface" },
-  { value: "system", label: "System", description: "Follows your OS preference" },
+  { value: "dark", label: "Dark", description: "White on black" },
+  { value: "light", label: "Light", description: "Black on white" },
+  { value: "system", label: "System", description: "Matches your device" },
 ];
 
 const TICKER_SPEEDS = [
@@ -121,6 +123,7 @@ const DEFAULT_RANGES = ["1D", "5D", "15D", "1M", "6M", "YTD", "1Y", "All"] as co
 function SettingsPage() {
   const qc = useQueryClient();
   const { theme, setTheme } = useTheme();
+  const { data: session } = useSession();
 
   const [compactMode, setCompactMode] = useLocalSetting("st-compact", false);
   const [tickerSpeed, setTickerSpeed] = useLocalSetting("st-ticker-speed", 25);
@@ -174,7 +177,7 @@ function SettingsPage() {
           >
             <SettingRow
               label="Public portfolio"
-              description="Anyone can see your name, what you hold, what it’s worth, and every trade with its amount."
+              description="Anyone can see your name, what you hold, what it’s worth, and every trade with its amount. Your notes and cash stay private."
             >
               <Toggle
                 label="Public portfolio"
@@ -183,6 +186,17 @@ function SettingsPage() {
                 disabled={saving}
               />
             </SettingRow>
+            {settings.portfolioPublic && session?.user && (
+              <p className="pt-2 text-sm">
+                <Link
+                  to="/profiles/$userId"
+                  params={{ userId: session.user.id }}
+                  className="text-text-strong underline underline-offset-4"
+                >
+                  See your public page
+                </Link>
+              </p>
+            )}
           </SectionCard>
 
           {/* Appearance */}
@@ -192,6 +206,7 @@ function SettingsPage() {
                 <button
                   key={t.value}
                   disabled={saving}
+                  aria-pressed={theme === t.value}
                   onClick={() => {
                     setTheme(t.value);
                     save({ theme: t.value });
@@ -210,7 +225,7 @@ function SettingsPage() {
             <div className="border-t border-hairline pt-1">
               <SettingRow
                 label="Compact layout"
-                description="Reduce table row padding for denser data display"
+                description="Shorter rows, so more fits on the screen"
               >
                 <Toggle label="Compact layout" checked={compactMode} onChange={setCompactMode} />
               </SettingRow>
@@ -218,13 +233,10 @@ function SettingsPage() {
           </SectionCard>
 
           {/* Dashboard */}
-          <SectionCard
-            title="Dashboard"
-            description="Customise the default chart view and data display."
-          >
+          <SectionCard title="Summary" description="The first page you see when you sign in.">
             <SettingRow
               label="Default chart period"
-              description="The time range shown when you first open the dashboard"
+              description="What the chart shows when you open it"
             >
               <select
                 aria-label="Default chart period"
@@ -242,15 +254,13 @@ function SettingsPage() {
           </SectionCard>
 
           {/* Ticker tape */}
-          <SectionCard
-            title="Ticker tape"
-            description="Adjust the live price ticker that scrolls across the top."
-          >
+          <SectionCard title="Ticker tape" description="The prices that scroll across the top.">
             <SettingRow label="Scroll speed" description="How fast the price tape moves">
               <div className="flex gap-0.5 rounded-md border border-hairline bg-[var(--surface-elevated)] p-0.5">
                 {TICKER_SPEEDS.map((s) => (
                   <button
                     key={s.value}
+                    aria-pressed={tickerSpeed === s.value}
                     onClick={() => setTickerSpeed(s.value)}
                     className={`rounded px-3 py-1 font-mono text-xs transition-colors ${
                       tickerSpeed === s.value

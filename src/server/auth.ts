@@ -4,9 +4,11 @@ import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { bearer } from "better-auth/plugins/bearer";
 import { jwt } from "better-auth/plugins/jwt";
 import { oauthProvider } from "@better-auth/oauth-provider";
+import { eq } from "drizzle-orm";
 import { expo } from "@better-auth/expo";
 import { Resend } from "resend";
 import { db } from "@/server/db/client";
+import { oauthAccessToken, oauthConsent, oauthRefreshToken } from "@/server/db/auth-schema";
 import { getAuthEnv } from "@/server/env";
 import { MCP_SCOPE, MCP_WRITE_SCOPE } from "@/server/mcp/scope";
 
@@ -98,6 +100,12 @@ export const auth = betterAuth({
     enabled: true,
     requireEmailVerification: true,
     minPasswordLength: 8,
+    // Someone resetting a password may be shutting out whoever else is signed in.
+    revokeSessionsOnPasswordReset: true,
+    onPasswordReset: async ({ user }) => {
+      for (const table of [oauthConsent, oauthAccessToken, oauthRefreshToken])
+        await db.delete(table).where(eq(table.userId, user.id));
+    },
     sendResetPassword: async ({ user, url }) => {
       if (!resend) return;
       await resend.emails.send({
@@ -133,11 +141,6 @@ export const auth = betterAuth({
       });
     },
   },
-  accountLinking: {
-    enabled: true,
-    trustedProviders: ["google", "github", "microsoft"],
-    disableImplicitLinking: false,
-  },
   trustedOrigins: [
     "stocktracker://",
     "stocktracker://auth-callback",
@@ -170,8 +173,15 @@ export const auth = betterAuth({
       };
     return providers;
   })(),
+  // Counted in the database: on Vercel each server would otherwise keep its own count.
+  rateLimit: {
+    enabled: process.env.NODE_ENV === "production",
+    storage: "database",
+    customRules: { "/get-session": false },
+  },
   // The jwt plugin's own token route would hand session tokens to scripts; nothing here needs it.
-  disabledPaths: ["/token"],
+  // The expo one forwards to any address it is given.
+  disabledPaths: ["/token", "/expo-authorization-proxy"],
   plugins: [
     expo(),
     bearer(),

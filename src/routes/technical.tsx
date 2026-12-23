@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { z } from "zod";
 import { Search } from "lucide-react";
 import { fmtPrice } from "@/lib/format";
@@ -43,9 +43,10 @@ function TechnicalPage() {
   const { ticker: urlTicker } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
 
-  const initial = urlTicker ?? stocks[0]?.ticker ?? "";
-  const [currentTicker, setCurrentTicker] = useState(initial);
-  const [inputValue, setInputValue] = useState(initial);
+  // The address decides which one is shown, so Back works.
+  const currentTicker = urlTicker?.toUpperCase() ?? stocks[0]?.ticker ?? "";
+  const [inputValue, setInputValue] = useState(currentTicker);
+  useEffect(() => setInputValue(currentTicker), [currentTicker]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -67,7 +68,6 @@ function TechnicalPage() {
   function submitTicker(t: string) {
     const upper = t.trim().toUpperCase();
     if (!upper) return;
-    setCurrentTicker(upper);
     setInputValue(upper);
     setShowSuggestions(false);
     void navigate({ search: { ticker: upper } });
@@ -103,7 +103,8 @@ function TechnicalPage() {
                   inputRef.current?.blur();
                 }
               }}
-              placeholder="Search holdings or enter any ticker…"
+              aria-label="Ticker"
+              placeholder="Search holdings or enter any ticker"
               className="num w-full bg-transparent px-2.5 py-2 text-sm text-text-strong placeholder:text-text-muted focus:outline-none"
               spellCheck={false}
               autoCapitalize="characters"
@@ -132,7 +133,7 @@ function TechnicalPage() {
                   <span className="num w-14 text-xs font-semibold text-[var(--primary)]">
                     {inputValue}
                   </span>
-                  <span className="text-xs text-text-muted">Search this ticker →</span>
+                  <span className="text-xs text-text-muted">Show this ticker</span>
                 </button>
               )}
             </div>
@@ -162,12 +163,12 @@ function TechnicalPage() {
         {holding && (
           <div className="mt-3 flex items-baseline gap-3 pl-0.5">
             <span className="text-sm text-text-muted">{holding.name}</span>
-            {holding.lastPrice != null && (
+            {holding.lastPrice > 0 && (
               <span className="num text-xl font-semibold text-text-strong">
                 {fmtPrice(holding.lastPrice, holding.currency)}
               </span>
             )}
-            {holding.prevClose != null && holding.lastPrice != null && (
+            {holding.prevClose > 0 && holding.lastPrice > 0 && (
               <span
                 className={`num text-sm font-medium ${
                   holding.lastPrice >= holding.prevClose ? "text-[var(--up)]" : "text-[var(--down)]"

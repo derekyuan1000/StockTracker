@@ -9,13 +9,13 @@ export const internalRoutes: RouteEntry[] = [
   {
     method: "GET",
     pattern: "/api/v1/internal/cron/daily-summary",
-    requireAuth: true,
+    requireAuth: "cron",
     handler: async () => sendDailySummaries(),
   },
   {
     method: "GET",
     pattern: "/api/v1/internal/cron/check-alerts",
-    requireAuth: true,
+    requireAuth: "cron",
     handler: async () => checkAlerts(),
   },
 ];

@@ -12,6 +12,7 @@ import {
   Moon,
   PieChart,
   Receipt,
+  Search,
   Settings,
   Sun,
   Users,
@@ -24,17 +25,16 @@ import { Button } from "./ui/button";
 import { useLocked, useSignOut } from "@/lib/access";
 import { useSession } from "@/lib/auth-client";
 import { Logo } from "./Logo";
-import { OnboardingTour } from "./OnboardingTour";
 import { SiteFooter } from "./SiteFooter";
 import { TickerTape } from "./TickerTape";
 import { useTheme } from "./ThemeProvider";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette, openCommandPalette } from "./CommandPalette";
+import { londonIsOpen } from "@/lib/market-hours";
 
 type NavItem = {
   to: string;
   label: string;
   icon: ReactNode;
-  tourId?: string;
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -43,13 +43,11 @@ const NAV_ITEMS: NavItem[] = [
     to: "/holdings",
     label: "Holdings",
     icon: <PieChart className="size-4" />,
-    tourId: "tab-holdings",
   },
   {
     to: "/fundamentals",
     label: "Fundamentals",
     icon: <BookOpen className="size-4" />,
-    tourId: "tab-fundamentals",
   },
   { to: "/analysis", label: "Analysis", icon: <BarChart3 className="size-4" /> },
   { to: "/technical", label: "Technical", icon: <CandlestickChart className="size-4" /> },
@@ -58,7 +56,6 @@ const NAV_ITEMS: NavItem[] = [
     to: "/community",
     label: "Community",
     icon: <Users className="size-4" />,
-    tourId: "tab-community",
   },
   { to: "/cash", label: "Cash", icon: <Wallet className="size-4" /> },
 ];
@@ -78,13 +75,15 @@ function useScrolled(threshold = 60) {
 }
 
 function useSidebarCollapsed() {
-  const [collapsed, setCollapsed] = useState(() => {
+  const [collapsed, setCollapsed] = useState(false);
+  // Read after the first render, which has to match what the server drew.
+  useEffect(() => {
     try {
-      return JSON.parse(localStorage.getItem("st-sidebar-collapsed") ?? "false");
+      setCollapsed(JSON.parse(localStorage.getItem("st-sidebar-collapsed") ?? "false") === true);
     } catch {
-      return false;
+      // Ignore a value we can't read.
     }
-  });
+  }, []);
   function toggle() {
     setCollapsed((v: boolean) => {
       const next = !v;
@@ -127,9 +126,7 @@ export function MarketStatus({ onDark }: { onDark: boolean }) {
   }, []);
 
   if (!now) return null;
-  const h = now.getUTCHours();
-  const day = now.getUTCDay();
-  const open = day >= 1 && day <= 5 && h >= 7 && h < 16;
+  const open = londonIsOpen(now);
   const { hh, mm, zone } = londonTimeParts(now);
   return (
     <div
@@ -140,11 +137,11 @@ export function MarketStatus({ onDark }: { onDark: boolean }) {
           className={`inline-block size-2 rounded-full ${open ? "bg-[var(--up)] dot-live" : onDark ? "bg-white/40" : "bg-text-muted"}`}
         />
         <span className="sr-only whitespace-nowrap md:not-sr-only">
-          {open ? "Markets open" : "Markets closed"}
+          {open ? "London open" : "London closed"}
         </span>
       </div>
       <span className="num hidden whitespace-nowrap lg:inline">
-        Updated {hh}:{mm} {zone}
+        {hh}:{mm} {zone}
       </span>
     </div>
   );
@@ -168,10 +165,12 @@ export function ThemeToggle({ onDark }: { onDark: boolean }) {
 }
 
 function UserMenu({ onDark }: { onDark: boolean }) {
-  const { data: session } = useSession();
+  const { data: session, isPending } = useSession();
   const handleSignOut = useSignOut();
   const user = session?.user;
 
+  // Nothing until we know, rather than offering a sign-in to someone who already has.
+  if (isPending) return <span className="h-8 w-20" aria-hidden="true" />;
   if (!user)
     return (
       <Button asChild size="sm" variant="default">
@@ -193,7 +192,7 @@ function UserMenu({ onDark }: { onDark: boolean }) {
       </span>
       <button
         onClick={handleSignOut}
-        className={`whitespace-nowrap font-mono text-[13px] transition-colors ${
+        className={`-my-2 whitespace-nowrap py-2.5 font-mono text-[13px] transition-colors ${
           onDark ? "text-white/55 hover:text-white" : "text-text-muted hover:text-text-body"
         }`}
       >
@@ -270,7 +269,6 @@ function SidebarNav({ collapsed }: { collapsed: boolean }) {
           <Link
             key={item.to}
             to={item.to}
-            data-tour={item.tourId}
             title={collapsed ? item.label : undefined}
             className={`flex items-center gap-3 rounded-md px-2.5 py-2 transition-colors ${
               active
@@ -319,6 +317,12 @@ function MobileBottomNav() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [moreOpen, setMoreOpen] = useState(false);
   const { signedOut } = useLocked();
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMoreOpen(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [moreOpen]);
 
   return (
     <>
@@ -344,6 +348,7 @@ function MobileBottomNav() {
           <button
             hidden={signedOut}
             onClick={() => setMoreOpen(true)}
+            aria-expanded={moreOpen}
             className="flex flex-1 [&[hidden]]:hidden flex-col items-center justify-center gap-1 font-mono text-xs text-text-muted hover:text-text-body"
           >
             <Menu className="size-4" />
@@ -354,6 +359,9 @@ function MobileBottomNav() {
 
       {moreOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="More pages"
           className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm md:hidden"
           onClick={() => setMoreOpen(false)}
         >
@@ -363,7 +371,11 @@ function MobileBottomNav() {
           >
             <div className="mb-3 flex items-center justify-between px-5">
               <p className="font-mono text-[13px] text-text-muted">More</p>
-              <button onClick={() => setMoreOpen(false)} className="text-text-muted">
+              <button
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close menu"
+                className="-m-2 grid size-11 place-items-center text-text-muted"
+              >
                 <X className="size-4" />
               </button>
             </div>
@@ -407,19 +419,8 @@ export function AppShell({
   const { resolvedTheme } = useTheme();
   const scrolled = useScrolled(60);
   const { data: session } = useSession();
-  const [showTour, setShowTour] = useState(false);
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [headerRef, headerHeight] = useStickyHeaderHeight();
-
-  useEffect(() => {
-    if (!session?.user) return;
-    if (localStorage.getItem("st_tour_seen")) return;
-    const t = setTimeout(() => {
-      localStorage.setItem("st_tour_seen", "1");
-      setShowTour(true);
-    }, 600);
-    return () => clearTimeout(t);
-  }, [session?.user]);
 
   const onDark = resolvedTheme === "dark";
   const headerClass = onDark
@@ -441,12 +442,24 @@ export function AppShell({
             </Link>
             <div className="flex items-center gap-2">
               <MarketStatus onDark={onDark} />
+              <button
+                type="button"
+                onClick={openCommandPalette}
+                aria-label="Search pages and holdings"
+                title="Search (Ctrl K)"
+                className={`grid size-8 place-items-center rounded-sm transition-colors ${
+                  onDark
+                    ? "text-white/60 hover:bg-white/10 hover:text-white"
+                    : "text-text-muted hover:bg-[var(--surface-elevated)] hover:text-text-body"
+                }`}
+              >
+                <Search className="size-4" />
+              </button>
               <ThemeToggle onDark={onDark} />
               {session?.user && (
                 <Link
                   to="/settings"
                   aria-label="Settings"
-                  data-tour="settings-btn"
                   className={`grid size-8 place-items-center rounded-sm transition-colors ${
                     onDark
                       ? "text-white/60 hover:bg-white/10 hover:text-white"
@@ -514,7 +527,6 @@ export function AppShell({
 
       <MobileBottomNav />
       <CommandPalette />
-      {showTour && <OnboardingTour onDone={() => setShowTour(false)} />}
     </div>
   );
 }

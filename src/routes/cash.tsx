@@ -1,13 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowDownCircle, ArrowUpCircle, Trash2 } from "lucide-react";
 import { TradeChip } from "@/components/TradeChip";
 import { AppShell } from "@/components/AppShell";
-import { addCashFlow, deleteCashFlow, getCashFlows, setCashBalance } from "@/fns/holdings";
-import { fmtGBP } from "@/lib/format";
+import {
+  CashFlowDialog,
+  DeleteFlowDialog,
+  type Flow,
+  SetBalanceDialog,
+} from "@/components/CashDialogs";
+import { getCashFlows } from "@/fns/holdings";
+import { fmtDate, fmtGBP } from "@/lib/format";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import {
   Table,
@@ -18,23 +23,6 @@ import {
   TableCell,
   TableNumericCell,
 } from "@/components/ui/table";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-
 export const Route = createFileRoute("/cash")({
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData({
@@ -50,10 +38,7 @@ export const Route = createFileRoute("/cash")({
   component: CashPage,
 });
 
-type Flow = Awaited<ReturnType<typeof getCashFlows>>["flows"][number];
-
 function CashPage() {
-  const queryClient = useQueryClient();
   const { data } = useQuery({
     queryKey: ["cash-flows"],
     queryFn: () => getCashFlows(),
@@ -62,15 +47,9 @@ function CashPage() {
   const flows = data?.flows ?? [];
   const cashGBP = data?.cashGBP ?? 0;
 
-  const [depositOpen, setDepositOpen] = useState(false);
-  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [adding, setAdding] = useState<Flow["type"] | null>(null);
   const [setBalanceOpen, setSetBalanceOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Flow | null>(null);
-
-  const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ["cash-flows"] });
-    queryClient.invalidateQueries({ queryKey: ["portfolio"] });
-  };
 
   const totalDeposited = flows
     .filter((f) => f.type === "deposit")
@@ -85,7 +64,7 @@ function CashPage() {
       <div className="mb-8">
         <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Cash</h1>
         <p className="mt-2 text-[15px] text-text-muted">
-          Track deposits and withdrawals; balance feeds into portfolio totals.
+          What you’ve paid in, taken out, and have left to invest.
         </p>
       </div>
 
@@ -101,11 +80,11 @@ function CashPage() {
             {fmtGBP(cashGBP)}
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-2">
-            <Button variant="default" onClick={() => setDepositOpen(true)}>
+            <Button variant="default" onClick={() => setAdding("deposit")}>
               <ArrowDownCircle className="mr-1.5 h-4 w-4" />
               Deposit
             </Button>
-            <Button variant="ghost-line" onClick={() => setWithdrawOpen(true)}>
+            <Button variant="ghost-line" onClick={() => setAdding("withdrawal")}>
               <ArrowUpCircle className="mr-1.5 h-4 w-4" />
               Withdraw
             </Button>
@@ -173,7 +152,7 @@ function CashPage() {
             {flows.map((f) => (
               <TableRow key={f.id}>
                 <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">
-                  {f.date}
+                  {fmtDate(f.date)}
                 </TableCell>
                 <TableCell>
                   <TradeChip type={f.type} />
@@ -183,7 +162,7 @@ function CashPage() {
                     f.type === "deposit" ? "text-[var(--up)]" : "text-[var(--down)]"
                   }`}
                 >
-                  {f.type === "deposit" ? "+" : "-"}
+                  {f.type === "deposit" ? "+" : "−"}
                   {fmtGBP(f.amountGBP)}
                 </TableNumericCell>
                 <TableCell className="max-w-[260px] truncate text-text-muted">
@@ -192,7 +171,8 @@ function CashPage() {
                 <TableCell className="pr-6 text-right">
                   <button
                     title="Delete"
-                    className="ml-auto flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm text-[var(--down)] opacity-60 transition-all hover:bg-[var(--down)]/10 hover:opacity-100"
+                    aria-label={`Delete ${f.type} of ${fmtGBP(f.amountGBP)}`}
+                    className="ml-auto flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--down)]"
                     onClick={() => setDeleteTarget(f)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -204,289 +184,13 @@ function CashPage() {
         </Table>
       </Card>
 
-      <CashFlowDialog
-        open={depositOpen}
-        type="deposit"
-        onClose={() => setDepositOpen(false)}
-        onSuccess={refresh}
-      />
-      <CashFlowDialog
-        open={withdrawOpen}
-        type="withdrawal"
-        onClose={() => setWithdrawOpen(false)}
-        onSuccess={refresh}
-      />
-      <DeleteFlowDialog
-        target={deleteTarget}
-        onClose={() => setDeleteTarget(null)}
-        onDeleted={refresh}
-      />
+      <CashFlowDialog type={adding} onClose={() => setAdding(null)} />
+      <DeleteFlowDialog target={deleteTarget} onClose={() => setDeleteTarget(null)} />
       <SetBalanceDialog
         open={setBalanceOpen}
         currentBalance={cashGBP}
         onClose={() => setSetBalanceOpen(false)}
-        onSuccess={refresh}
       />
     </AppShell>
-  );
-}
-
-// ─── Deposit / Withdraw dialog ────────────────────────────────────────────────
-
-function CashFlowDialog({
-  open,
-  type,
-  onClose,
-  onSuccess,
-}: {
-  open: boolean;
-  type: "deposit" | "withdrawal";
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
-  const [error, setError] = useState("");
-
-  const { mutate, isPending } = useMutation({
-    mutationFn: (vars: {
-      type: "deposit" | "withdrawal";
-      amountGBP: number;
-      note: string;
-      date: string;
-    }) => addCashFlow({ data: vars }),
-    onSuccess: () => {
-      onSuccess();
-      handleClose();
-    },
-    onError: () => setError("Failed to save. Please try again."),
-  });
-
-  const reset = () => {
-    setAmount("");
-    setNote("");
-    setDate(new Date().toISOString().split("T")[0]);
-    setError("");
-  };
-
-  const handleClose = () => {
-    reset();
-    onClose();
-  };
-
-  const handleSubmit = () => {
-    const a = parseFloat(amount);
-    if (!isFinite(a) || a <= 0) {
-      setError("Enter a valid positive amount.");
-      return;
-    }
-    if (!date) {
-      setError("Enter a valid date.");
-      return;
-    }
-    setError("");
-    mutate({ type, amountGBP: a, note: note.trim(), date });
-  };
-
-  const isDeposit = type === "deposit";
-  const accent = isDeposit ? "var(--up)" : "var(--down)";
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
-      <DialogContent className="max-w-sm border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle style={{ color: accent }}>
-            {isDeposit ? "Deposit cash" : "Withdraw cash"}
-          </DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Amount (£)</label>
-            <Input
-              type="number"
-              min="0.01"
-              step="0.01"
-              placeholder="e.g. 500.00"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Date</label>
-            <Input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">
-              Note <span className="text-text-muted/60">(optional)</span>
-            </label>
-            <Input
-              placeholder="e.g. Monthly savings"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          {error && <p className="text-xs text-[var(--down)]">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button
-            variant="ghost"
-            className="text-text-muted"
-            onClick={handleClose}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleSubmit}
-            disabled={isPending}
-            style={{ backgroundColor: accent, color: "var(--canvas)" }}
-          >
-            {isPending ? "Saving…" : isDeposit ? "Deposit" : "Withdraw"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ─── Set balance dialog ───────────────────────────────────────────────────────
-
-function SetBalanceDialog({
-  open,
-  currentBalance,
-  onClose,
-  onSuccess,
-}: {
-  open: boolean;
-  currentBalance: number;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [amount, setAmount] = useState(currentBalance.toFixed(2));
-  const [error, setError] = useState("");
-
-  const { mutate, isPending } = useMutation({
-    mutationFn: (amountGBP: number) => setCashBalance({ data: { amountGBP } }),
-    onSuccess: () => {
-      onSuccess();
-      onClose();
-    },
-    onError: () => setError("Failed to update balance."),
-  });
-
-  const handleSubmit = () => {
-    const a = parseFloat(amount);
-    if (!isFinite(a)) {
-      setError("Enter a valid amount.");
-      return;
-    }
-    setError("");
-    mutate(a);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle>Set cash balance</DialogTitle>
-        </DialogHeader>
-        <p className="text-xs text-text-muted">
-          Override the current balance directly. Use this to correct the balance after importing
-          historical holdings.
-        </p>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">
-              New balance (£)
-            </label>
-            <Input
-              type="number"
-              step="0.01"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-              autoFocus
-            />
-          </div>
-          {error && <p className="text-xs text-[var(--down)]">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button
-            variant="ghost"
-            className="text-text-muted"
-            onClick={onClose}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button onClick={handleSubmit} disabled={isPending}>
-            {isPending ? "Saving…" : "Set balance"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ─── Delete confirmation dialog ───────────────────────────────────────────────
-
-function DeleteFlowDialog({
-  target,
-  onClose,
-  onDeleted,
-}: {
-  target: Flow | null;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const { mutate, isPending } = useMutation({
-    mutationFn: (id: number) => deleteCashFlow({ data: { id } }),
-    onSuccess: () => {
-      onDeleted();
-      onClose();
-    },
-  });
-
-  return (
-    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this transaction?</AlertDialogTitle>
-          <AlertDialogDescription className="text-text-muted">
-            This will reverse the{" "}
-            <span className="font-semibold text-text-strong">
-              {target ? fmtGBP(target.amountGBP) : ""}
-            </span>{" "}
-            {target?.type} from{" "}
-            <span className="font-semibold text-text-strong">{target?.date}</span> and update your
-            cash balance.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel
-            onClick={onClose}
-            className="border-hairline bg-transparent text-text-muted hover:bg-canvas sm:mt-0"
-          >
-            Cancel
-          </AlertDialogCancel>
-          <Button
-            variant="destructive"
-            onClick={() => target && mutate(target.id)}
-            disabled={isPending}
-          >
-            {isPending ? "Deleting…" : "Delete"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

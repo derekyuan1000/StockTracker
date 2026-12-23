@@ -3,8 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { authClient, useSession } from "@/lib/auth-client";
 
-/** App pages a visitor can open without an account. Everything else needs sign-in. */
-const OPEN_PAGES = ["/", "/community", "/login", "/privacy", "/terms"];
+/** Pages a visitor can open without an account. Everything else needs sign-in. */
+export const OPEN_PAGES = ["/", "/community", "/login", "/privacy", "/reset-password", "/terms"];
 
 const never = () => () => {};
 
@@ -31,6 +31,12 @@ export function useSignOut() {
   return async () => {
     await authClient.signOut();
     queryClient.clear();
+    try {
+      for (const key of Object.keys(sessionStorage))
+        if (key.startsWith("st-note-draft:")) sessionStorage.removeItem(key);
+    } catch {
+      // Storage can be turned off.
+    }
     await navigate({ to: "/login" });
   };
 }

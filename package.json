@@ -9,16 +9,16 @@
   ],
   "scripts": {
     "postinstall": "node scripts/patch-widget-lib.mjs",
-    "dev": "vite dev --host",
+    "dev": "vite dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
-    "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
     "db:generate": "node --env-file=.dev.vars node_modules/drizzle-kit/bin.cjs generate",
     "db:migrate": "node --env-file=.dev.vars scripts/db-migrate.mjs",
     "db:studio": "node --env-file=.dev.vars node_modules/drizzle-kit/bin.cjs studio",
     "db:reset": "node --env-file=.dev.vars scripts/db-reset.mjs",
+    "db:delete-user": "node --env-file=.dev.vars scripts/delete-user.mjs",
     "db:backfill-names": "node --env-file=.dev.vars scripts/backfill-names.mjs",
     "db:backfill-owner": "node --env-file=.dev.vars scripts/backfill-owner.mjs"
   },
@@ -52,7 +52,7 @@
     "framer-motion": "^12.42.2",
     "jose": "^6.3.1",
     "lucide-react": "^0.575.0",
-    "papaparse": "^5.5.4",
+    "papaparse": "^5.7.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "recharts": "^2.15.4",
@@ -82,6 +82,6 @@
     "prettier": "^3.7.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
-    "vite": "^8.0.16"
+    "vite": "^8.4.5"
   }
 }

@@ -29,7 +29,7 @@ import {
   removeHolding,
   removePurchase,
 } from "@/fns/holdings";
-import { fmtDate, fmtGBP, fmtPrice, fmtUnits, priceUnit } from "@/lib/format";
+import { fmtDate, fmtGBP, fmtPrice, fmtUnits, localToday, priceUnit } from "@/lib/format";
 
 export type Purchase = {
   purchaseId: number;
@@ -40,6 +40,8 @@ export type Purchase = {
   amountGBP: number;
   date: string;
   currency: string;
+  /** Null for ones saved before we asked. */
+  paidFromCash: boolean | null;
 };
 
 /** Says a change was saved, with a button to take it back. */
@@ -64,14 +66,15 @@ export function useSavedToast() {
 }
 
 /**
- * Whether to move the cash balance by `change` too. We don't record whether a purchase was paid
- * from it, so this guesses yes for anyone who tracks cash here, and shows what it will do.
+ * Whether to move the cash balance by `change` too. Purchases saved before we kept how they were
+ * paid for start ticked for anyone who tracks cash here. It always shows what it will do.
  */
-export function useCashFix(change: number) {
+export function useCashFix(change: number, paidFromCash: boolean | null) {
   const { data } = useQuery({ queryKey: ["cash-flows"], queryFn: () => getCashFlows() });
   const cash = data?.cashGBP ?? 0;
   const [choice, setChoice] = useState<boolean | null>(null);
-  const moveCash = choice ?? (Math.abs(cash) >= 0.005 || (data?.flows.length ?? 0) > 0);
+  const tracksCash = Math.abs(cash) >= 0.005 || (data?.flows.length ?? 0) > 0;
+  const moveCash = choice ?? paidFromCash ?? tracksCash;
   const control =
     Math.abs(change) >= 0.005 ? (
       <label className="flex cursor-pointer items-start gap-2.5 text-left text-[13px] text-text-body">
@@ -107,7 +110,10 @@ export function EditPurchaseDialog({
 }) {
   return (
     <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong">
+      <DialogContent
+        onPointerDownOutside={stay}
+        className="max-h-[calc(100dvh-1rem)] max-w-sm overflow-y-auto border-hairline bg-[var(--surface-card)] text-text-strong"
+      >
         {target && (
           <>
             <DialogHeader>
@@ -124,8 +130,10 @@ export function EditPurchaseDialog({
   );
 }
 
+/** A stray click outside a form shouldn't throw away what was typed. Cancel and Escape still close it. */
+const stay = (e: Event) => e.preventDefault();
 const inputCls = "border-hairline bg-canvas text-text-strong";
-const today = () => new Date().toISOString().slice(0, 10);
+const today = localToday;
 
 function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }) {
   const saved = useSavedToast();
@@ -144,7 +152,10 @@ function EditForm({ target, onClose }: { target: Purchase; onClose: () => void }
   const newPrice = price === shownPrice ? target.price : parseFloat(price);
   const rate = target.amountGBP / (target.units * target.price);
   const total = u * newPrice * rate;
-  const { moveCash, control } = useCashFix(total > 0 ? target.amountGBP - total : 0);
+  const { moveCash, control } = useCashFix(
+    total > 0 ? target.amountGBP - total : 0,
+    target.paidFromCash,
+  );
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -266,7 +277,7 @@ export function DeletePurchaseDialog({
 function DeleteBody({ target, onClose }: { target: Purchase; onClose: () => void }) {
   const saved = useSavedToast();
   const [saving, setSaving] = useState(false);
-  const { moveCash, control } = useCashFix(target.amountGBP);
+  const { moveCash, control } = useCashFix(target.amountGBP, target.paidFromCash);
 
   async function handleDelete() {
     if (saving) return;
@@ -339,10 +350,10 @@ function RemoveBody({
   const saved = useSavedToast();
   const [saving, setSaving] = useState(false);
   const { data } = useQuery({
-    queryKey: ["transactions", "cost", target.ticker],
+    queryKey: ["holding-cost", target.ticker],
     queryFn: () => getHoldingCost({ data: { ticker: target.ticker } }),
   });
-  const { moveCash, control } = useCashFix(data?.costGBP ?? 0);
+  const { moveCash, control } = useCashFix(data?.costGBP ?? 0, data?.paidFromCash ?? null);
 
   async function handleRemove() {
     if (saving) return;
@@ -367,7 +378,8 @@ function RemoveBody({
         <AlertDialogTitle>Remove {target.name}?</AlertDialogTitle>
         <AlertDialogDescription className="leading-relaxed text-text-muted">
           Use this for something added by mistake. All {fmtUnits(target.units)} units go, and so do
-          the purchases in Transactions. If you sold it, record a sale instead.
+          their purchases in Transactions, unless you&rsquo;ve sold part of them. If you sold it,
+          record a sale instead.
         </AlertDialogDescription>
       </AlertDialogHeader>
       {control}

@@ -28,6 +28,7 @@ export const SECTOR_COLORS: Record<string, string> = {
   Infrastructure: CHART_COLORS.emerald,
   Pharma: CHART_COLORS.periwinkle,
   Fund: CHART_COLORS.periwinkle,
+  Funds: CHART_COLORS.periwinkle,
   ETF: CHART_COLORS.violet,
   MUTUALFUND: CHART_COLORS.violet,
   Bond: CHART_COLORS.orange,

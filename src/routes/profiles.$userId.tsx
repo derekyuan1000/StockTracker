@@ -20,6 +20,7 @@ import {
   YAxis,
 } from "recharts";
 import { ACTIVE_DOT, DotBar, DotGridPattern, endDot } from "@/components/Dots";
+import { UnpricedNote } from "@/components/UnpricedNote";
 import { PublicShell } from "@/components/PublicShell";
 import { useTheme } from "@/components/ThemeProvider";
 import { Button } from "@/components/ui/button";
@@ -53,8 +54,10 @@ import {
 import { compute, type Bucket } from "@stocktracker/shared";
 import {
   dirClass,
+  fmtAxisGBP,
   fmtGBP,
   fmtGBPSigned,
+  fmtUnits,
   fmtPct,
   fmtDate,
   fmtPrice,
@@ -192,11 +195,11 @@ function TradeRow({ trade }: { trade: PublicTrade }) {
           <span className="truncate text-sm text-text-muted">{trade.name}</span>
         </div>
       </TableCell>
-      <TableNumericCell>{trade.units.toFixed(3)}</TableNumericCell>
+      <TableNumericCell>{fmtUnits(trade.units)}</TableNumericCell>
       <TableNumericCell className="text-text-muted">
-        {fmtPrice(trade.price, tradeCurrency(trade))}
+        {fmtPrice(trade.price, trade.currency ?? tradeCurrency(trade))}
       </TableNumericCell>
-      <TableNumericCell>£{trade.amountGBP.toFixed(2)}</TableNumericCell>
+      <TableNumericCell>{fmtGBP(trade.amountGBP)}</TableNumericCell>
       <TableNumericCell className="text-text-muted">{fmtDate(trade.date)}</TableNumericCell>
     </TableRow>
   );
@@ -249,10 +252,12 @@ function ProfilePage() {
 
   const sectorData = useMemo(() => {
     const groups = new Map<string, number>();
-    p.rows.forEach((r) => {
-      const key = r.bucket === "Fund" ? "Fund" : r.sector || "Other";
-      groups.set(key, (groups.get(key) ?? 0) + r.marketValueGBP);
-    });
+    p.rows
+      .filter((r) => r.priced)
+      .forEach((r) => {
+        const key = r.bucket === "Fund" ? "Funds" : r.sector || "Other";
+        groups.set(key, (groups.get(key) ?? 0) + r.marketValueGBP);
+      });
     return Array.from(groups, ([name, value]) => ({
       name,
       value,
@@ -262,12 +267,14 @@ function ProfilePage() {
 
   const stockData = useMemo(
     () =>
-      p.rows.map((r, i) => ({
-        ticker: r.ticker.replace(".L", ""),
-        name: r.name,
-        value: +r.marketValueGBP.toFixed(2),
-        color: PALETTE[i % PALETTE.length],
-      })),
+      p.rows
+        .filter((r) => r.priced)
+        .map((r, i) => ({
+          ticker: r.ticker.replace(".L", ""),
+          name: r.name,
+          value: +r.marketValueGBP.toFixed(2),
+          color: PALETTE[i % PALETTE.length],
+        })),
     [p.rows],
   );
 
@@ -296,7 +303,7 @@ function ProfilePage() {
 
   const lastValue = history.at(-1)?.value ?? 0;
   // The performance history leaves out cash, so compare it with the cost of the holdings alone.
-  const gainPct = p.cost > 0 ? (lastValue / p.cost - 1) * 100 : 0;
+  const gainPct = history.length && p.cost > 0 ? (lastValue / p.cost - 1) * 100 : null;
 
   // ── Loading ────────────────────────────────────────────────────────────────
 
@@ -347,12 +354,13 @@ function ProfilePage() {
           <span className="grid size-14 shrink-0 place-items-center rounded-full bg-[var(--accent-mint)] text-xl font-semibold text-text-strong">
             {profile.displayName.charAt(0).toUpperCase()}
           </span>
-          <div>
-            <h1 className="text-4xl font-medium leading-[1.05] tracking-[-0.02em] md:text-5xl">
+          <div className="min-w-0">
+            <h1 className="break-words text-4xl font-medium leading-[1.05] tracking-[-0.02em] md:text-5xl">
               {profile.displayName}
             </h1>
             <p className={`mt-1 font-mono text-xs ${onDark ? "text-white/50" : "text-text-muted"}`}>
-              {holdingsList.length} positions · {profile.stats.tradeCount} trades · Public portfolio
+              {holdingsList.length} {holdingsList.length === 1 ? "holding" : "holdings"} ·{" "}
+              {profile.stats.tradeCount} {profile.stats.tradeCount === 1 ? "trade" : "trades"}
             </p>
           </div>
         </div>
@@ -382,15 +390,15 @@ function ProfilePage() {
           <section className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
             {/* KPI card */}
             <div className="rounded-sm border border-hairline bg-surface p-6">
-              <div className="eyebrow text-text-muted">Total portfolio value</div>
+              <div className="eyebrow text-text-muted">Value of holdings</div>
               <div className="num mt-2 text-[40px] font-medium leading-none text-text-strong">
                 {fmtGBP(p.totalValue)}
               </div>
               {holdingsList.length === 0 && portfolio && (
                 <div className="mt-1 text-xs text-text-muted">No holdings</div>
               )}
+              <UnpricedNote rows={p.unpriced} />
               <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-hairline pt-5">
-                <KpiRow label="Market value" value={fmtGBP(p.marketValue)} />
                 <KpiRow label="Cost" value={fmtGBP(p.cost)} />
                 <KpiRow
                   label="Day change"
@@ -409,7 +417,7 @@ function ProfilePage() {
                   value={fmtGBPSigned(realisedGL)}
                   tone={realisedGL}
                 />
-                <KpiRow label="Positions" value={String(holdingsList.length)} />
+                <KpiRow label="Holdings" value={String(holdingsList.length)} />
               </div>
             </div>
 
@@ -422,11 +430,13 @@ function ProfilePage() {
                     <div className="num text-2xl font-semibold text-text-strong">
                       {histFetching && history.length === 0 ? (
                         <span className="inline-block h-7 w-28 animate-pulse rounded bg-[var(--surface-elevated)] align-middle" />
-                      ) : (
+                      ) : history.length ? (
                         fmtGBP(lastValue)
+                      ) : (
+                        "—"
                       )}
                     </div>
-                    {(!histFetching || history.length > 0) && (
+                    {gainPct !== null && (
                       <div className={`num text-sm font-medium ${dirClass(gainPct)}`}>
                         {fmtPct(gainPct)} vs cost
                       </div>
@@ -491,7 +501,7 @@ function ProfilePage() {
                     />
                     <YAxis
                       domain={["auto", "auto"]}
-                      tickFormatter={(v) => `£${(v / 1000).toFixed(1)}k`}
+                      tickFormatter={fmtAxisGBP}
                       tick={CHART_TICK}
                       axisLine={false}
                       tickLine={false}
@@ -820,10 +830,10 @@ function ProfilePage() {
                           <TableNumericCell
                             className={`border-l border-[var(--hairline)] ${dirClass(r.unrealisedGL)}`}
                           >
-                            {fmtGBPSigned(r.unrealisedGL)}
+                            {r.priced ? fmtGBPSigned(r.unrealisedGL) : "—"}
                           </TableNumericCell>
                           <TableNumericCell className={dirClass(r.unrealisedPct)}>
-                            {fmtPct(r.unrealisedPct)}
+                            {r.priced ? fmtPct(r.unrealisedPct) : "—"}
                           </TableNumericCell>
                         </TableRow>
                       );

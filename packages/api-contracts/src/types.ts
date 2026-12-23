@@ -19,6 +19,8 @@ export type PublicTrade = {
   units: number;
   price: number;
   amountGBP: number;
+  /** Currency of `price`. Null on old trades. */
+  currency: string | null;
   date: string;
 };
 
