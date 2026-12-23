@@ -6,8 +6,8 @@ import { auth } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { oauthClient, oauthConsent } from "@/server/db/auth-schema";
 import { getAuthEnv } from "@/server/env";
-import { MCP_SCOPE } from "./scope";
-import { createMcpServer } from "./tools";
+import { MCP_SCOPE, MCP_WRITE_SCOPE } from "./scope";
+import { createMcpServer, type McpAccess } from "./tools";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -45,7 +45,7 @@ export async function handleMcpPath(request: Request): Promise<Response> {
       return json({
         resource: `${origin()}/mcp`,
         authorization_servers: [origin()],
-        scopes_supported: [MCP_SCOPE, "offline_access"],
+        scopes_supported: [MCP_SCOPE, MCP_WRITE_SCOPE, "offline_access"],
         bearer_methods_supported: ["header"],
         resource_name: "StockTracker",
       });
@@ -69,17 +69,17 @@ function resumeUrl(params: URLSearchParams) {
 // ─── The MCP endpoint ────────────────────────────────────────────────────────
 
 async function handleMcp(request: Request): Promise<Response> {
-  const userId = await userFromToken(request.headers.get("authorization"));
-  if (!userId) {
+  const access = await accessFromToken(request.headers.get("authorization"));
+  if (!access) {
     return json({ error: "invalid_token", error_description: "Sign in to connect." }, 401, {
-      "WWW-Authenticate": `Bearer resource_metadata="${origin()}/.well-known/oauth-protected-resource/mcp", scope="${MCP_SCOPE}"`,
+      "WWW-Authenticate": `Bearer resource_metadata="${origin()}/.well-known/oauth-protected-resource/mcp", scope="${MCP_SCOPE} ${MCP_WRITE_SCOPE} offline_access"`,
     });
   }
   // Every request stands alone, so there is no stream to open or session to close.
   if (request.method !== "POST")
     return json({ error: "method_not_allowed" }, 405, { Allow: "POST" });
 
-  const server = createMcpServer(userId);
+  const server = createMcpServer(access);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -96,8 +96,8 @@ async function handleMcp(request: Request): Promise<Response> {
   }
 }
 
-/** The signed-in person behind an access token, or null if it isn't good any more. */
-async function userFromToken(header: string | null): Promise<string | null> {
+/** Whose portfolio an access token opens and how far, or null if it isn't good any more. */
+async function accessFromToken(header: string | null): Promise<McpAccess | null> {
   const token = header?.match(/^Bearer (.+)$/i)?.[1];
   if (!token) return null;
   let claims;
@@ -117,7 +117,7 @@ async function userFromToken(header: string | null): Promise<string | null> {
 
   // A token lasts an hour. Checking the approval too means Disconnect works straight away.
   const [approved] = await db
-    .select({ id: oauthConsent.id })
+    .select({ scopes: oauthConsent.scopes, appName: oauthClient.name })
     .from(oauthConsent)
     .innerJoin(oauthClient, eq(oauthClient.clientId, oauthConsent.clientId))
     .where(
@@ -128,5 +128,11 @@ async function userFromToken(header: string | null): Promise<string | null> {
       ),
     )
     .limit(1);
-  return approved ? claims.sub : null;
+  if (!approved) return null;
+  return {
+    userId: claims.sub,
+    appName: approved.appName?.trim().slice(0, 60) || "An app",
+    // Both have to agree: the token, and what the person has approved since.
+    canEdit: scopes.includes(MCP_WRITE_SCOPE) && approved.scopes.includes(MCP_WRITE_SCOPE),
+  };
 }

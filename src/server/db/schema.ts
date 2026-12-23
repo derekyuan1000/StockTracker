@@ -10,6 +10,8 @@ import {
 } from "drizzle-orm/sqlite-core";
 
 // better-auth tables (user, session, account, verification)
+import { user } from "./auth-schema";
+
 export * from "./auth-schema";
 
 export const holdings = sqliteTable(
@@ -210,4 +212,26 @@ export const aiInsights = sqliteTable(
       .default(sql`(unixepoch())`),
   },
   (t) => [primaryKey({ columns: [t.userId, t.day] })],
+);
+
+// Every edit an AI app makes, with enough about before and after to undo it exactly.
+// `seq` counts up per person and is unique, so two edits can never be based on the same state.
+export const appChanges = sqliteTable(
+  "app_changes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    appName: text("app_name").notNull().default(""),
+    summary: text("summary").notNull(),
+    ticker: text("ticker").notNull().default(""),
+    detail: text("detail").notNull(), // JSON, see src/server/mcp/edits.ts
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    undoneAt: integer("undone_at", { mode: "timestamp" }),
+  },
+  (t) => [uniqueIndex("app_changes_user_seq_unique").on(t.userId, t.seq)],
 );

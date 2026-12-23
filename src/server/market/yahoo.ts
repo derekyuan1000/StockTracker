@@ -471,6 +471,28 @@ export async function fetchHistory(ticker: string, range: HistoryRange = "6M"): 
   });
 }
 
+/**
+ * The close on a day, or on the last trading day before it. Asks for just those days, because
+ * Yahoo answers `range=max` with bars months apart whatever interval it's asked for.
+ */
+export async function fetchCloseOn(ticker: string, date: string): Promise<number | null> {
+  return cached(`${ticker}:${date}`, "history", 3600, async () => {
+    const end = Date.parse(`${date}T23:59:59Z`) / 1000;
+    const start = Math.floor(end - 10 * 86_400);
+    const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?period1=${start}&period2=${Math.ceil(end)}&interval=1d`;
+    const res = await fetch(url, { headers: { "User-Agent": UA } });
+    if (!res.ok) return null;
+    const chart = (await res.json())?.chart?.result?.[0];
+    const closes: (number | null)[] = chart?.indicators?.quote?.[0]?.close ?? [];
+    const times: number[] = chart?.timestamp ?? [];
+    for (let i = closes.length - 1; i >= 0; i--) {
+      const close = closes[i];
+      if (close && close > 0 && times[i] <= end) return close;
+    }
+    return null;
+  });
+}
+
 export async function fetchNews(ticker: string): Promise<NewsItem[]> {
   return cached(ticker, "news", 3600, async () => {
     const url = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(ticker)}&newsCount=10&quotesCount=0`;

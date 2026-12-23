@@ -135,24 +135,7 @@ export const getPortfolio = createServerFn()
     };
   });
 
-// ─── adjustCash helper ────────────────────────────────────────────────────────
-
-async function adjustCash(userId: string, delta: number, realised = 0) {
-  if (!isFinite(delta) || !isFinite(realised) || (delta === 0 && realised === 0)) return;
-  const [meta] = await db
-    .select()
-    .from(portfolioMeta)
-    .where(eq(portfolioMeta.userId, userId))
-    .limit(1);
-  if (meta) {
-    await db
-      .update(portfolioMeta)
-      .set({ cashGBP: meta.cashGBP + delta, realisedGL: meta.realisedGL + realised })
-      .where(eq(portfolioMeta.userId, userId));
-  } else {
-    await db.insert(portfolioMeta).values({ userId, cashGBP: delta, realisedGL: realised });
-  }
-}
+const { adjustCash } = portfolioService;
 
 // ─── addHolding ───────────────────────────────────────────────────────────────
 

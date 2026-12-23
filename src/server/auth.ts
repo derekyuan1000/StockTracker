@@ -8,7 +8,7 @@ import { expo } from "@better-auth/expo";
 import { Resend } from "resend";
 import { db } from "@/server/db/client";
 import { getAuthEnv } from "@/server/env";
-import { MCP_SCOPE } from "@/server/mcp/scope";
+import { MCP_SCOPE, MCP_WRITE_SCOPE } from "@/server/mcp/scope";
 
 const { secret, baseURL, googleClientId, googleClientSecret } = getAuthEnv();
 
@@ -181,7 +181,7 @@ export const auth = betterAuth({
     oauthProvider({
       loginPage: "/oauth/login",
       consentPage: "/oauth/consent",
-      scopes: [MCP_SCOPE, "offline_access"],
+      scopes: [MCP_SCOPE, MCP_WRITE_SCOPE, "offline_access"],
       validAudiences: [`${baseURL}/mcp`],
       grantTypes: ["authorization_code", "refresh_token"],
       // MCP apps register themselves the first time they connect.

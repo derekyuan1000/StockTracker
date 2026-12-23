@@ -141,13 +141,13 @@ function PrivacyPage() {
           <p>
             You can let an AI app such as Claude read your portfolio. This only happens if you
             approve it. The app can then see your holdings, transactions, cash balance, notes and
-            analysis, but it can&rsquo;t change anything. What it reads is sent to the company that
-            runs it and is covered by their privacy policy.
+            analysis. You choose whether it can also change your records. What it reads is sent to
+            the company that runs it and is covered by their privacy policy.
           </p>
           <p>
-            We store which apps you approved and when. You can disconnect one at any time in
-            Settings, which stops its access straight away. It doesn&rsquo;t delete what the app has
-            already read.
+            We store which apps you approved and when, and a history of the changes they made so
+            that you can undo them. You can disconnect one at any time in Settings, which stops its
+            access straight away. It doesn&rsquo;t delete what the app has already read.
           </p>
         </Section>
 

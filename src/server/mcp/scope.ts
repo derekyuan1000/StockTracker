@@ -1,5 +1,7 @@
-/** The one permission a connected app can have: look, never change. */
+/** Look at the portfolio. Every connected app has this. */
 export const MCP_SCOPE = "portfolio:read";
+/** Record and correct trades, cash and notes. Only if the person chose it when connecting. */
+export const MCP_WRITE_SCOPE = "portfolio:write";
 
 const PATHS = [
   "/mcp",
