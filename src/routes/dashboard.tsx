@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, Loader2, Lock, Plus, Trash2, Unlock } from "lucide-react";
+import { Plus } from "lucide-react";
 import {
   Fragment,
   useMemo,
@@ -10,29 +10,12 @@ import {
   useCallback,
   type ComponentProps,
 } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogCancel,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Area,
   Bar,
   BarChart,
+  CartesianGrid,
   Cell,
   ComposedChart,
   Line,
@@ -46,7 +29,15 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ACTIVE_DOT, DotBar, DotGridPattern, DotLoader, endDot } from "@/components/Dots";
 import { AppShell } from "@/components/AppShell";
+import {
+  AddHoldingDialog,
+  RemoveHoldingDialog,
+  RowActions,
+  TradeDialog,
+  type TradeTarget,
+} from "@/components/HoldingDialogs";
 import { ChartSkeleton } from "@/components/Skeletons";
 import {
   Table,
@@ -61,19 +52,21 @@ import {
 
 import { toast } from "sonner";
 import {
-  addHolding,
-  addLot,
-  deleteHolding,
   getBenchmarkHistory,
   getPortfolio,
   getPortfolioHistory,
   getPortfolioReturns,
-  getPriceForDate,
-  searchTicker,
-  sellUnits,
 } from "@/fns/holdings";
+import {
+  CHART_TICK,
+  CHART_TOOLTIP_ITEM,
+  CHART_TOOLTIP_LABEL,
+  CHART_TOOLTIP_STYLE,
+  PALETTE,
+  getSectorColor,
+} from "@/lib/chart-theme";
 import { compute, type Bucket, type Holding } from "@stocktracker/shared";
-import { dirClass, fmtGBP, fmtGBPSigned, fmtPct } from "@/lib/format";
+import { dirClass, fmtGBP, fmtGBPSigned, fmtPct, fmtPrice } from "@/lib/format";
 
 export const Route = createFileRoute("/dashboard")({
   loader: ({ context: { queryClient } }) =>
@@ -118,68 +111,8 @@ const BENCHMARKS = [
   { label: "Vanguard FTSE All-World", ticker: "VWRL.L" },
 ] as const;
 
-// Brand-aligned chart palette — periwinkle / orange / magenta / mint family.
-// DESIGN.md exact stops: periwinkle #bdbbff, orange #fc4c02, magenta #ef2cc1.
-const SECTOR_COLORS: Record<string, string> = {
-  Fund: "#bdbbff",
-  ETF: "#a78bfa",
-  MUTUALFUND: "#a78bfa",
-  Bond: "#fc4c02",
-  BOND: "#fc4c02",
-  Gilt: "#fc4c02",
-  Future: "#fb923c",
-  FUTURE: "#fb923c",
-  Technology: "#f472b6",
-  Tech: "#f472b6",
-  Pharma: "#bdbbff",
-  Banking: "#22d3ee",
-  Defence: "#818cf8",
-  Consumer: "#f87171",
-  Industrial: "#60a5fa",
-  Infrastructure: "#34d399",
-  "Financial Services": "#22d3ee",
-  Healthcare: "#4ade80",
-  Energy: "#fb923c",
-  "Real Estate": "#a3e635",
-  Utilities: "#67e8f9",
-  "Communication Services": "#c084fc",
-  "Consumer Discretionary": "#f87171",
-  "Consumer Staples": "#fda4af",
-  Materials: "#86efac",
-  Other: "#94a3b8",
-};
-
-const STOCK_PALETTE = [
-  "#bdbbff",
-  "#60a5fa",
-  "#34d399",
-  "#fc4c02",
-  "#a78bfa",
-  "#fb923c",
-  "#22d3ee",
-  "#4ade80",
-  "#f87171",
-  "#818cf8",
-  "#ef2cc1",
-  "#38bdf8",
-  "#86efac",
-  "#c084fc",
-  "#67e8f9",
-];
-
 // ─── Shared Recharts theme (brand tokens, no yellow) ─────────────────────────
-const CHART_TICK = { fill: "var(--text-muted)", fontSize: 11, fontFamily: "JetBrains Mono" };
 const CHART_GRID = "var(--hairline)";
-const CHART_TOOLTIP_STYLE: React.CSSProperties = {
-  background: "var(--surface-card)",
-  border: "1px solid var(--hairline)",
-  borderRadius: 4,
-  fontSize: 13,
-  fontFamily: "JetBrains Mono",
-  boxShadow: "none",
-};
-const CHART_TOOLTIP_LABEL: React.CSSProperties = { color: "var(--text-strong)", fontSize: 11 };
-const CHART_TOOLTIP_ITEM: React.CSSProperties = { color: "var(--text-body)" };
 const CHART_UP = "var(--up)";
 const CHART_DOWN = "var(--down)";
 
@@ -230,16 +163,9 @@ function SummaryPage() {
     staleTime: 5 * 60_000,
   });
 
-  type TradeTarget = {
-    ticker: string;
-    name: string;
-    units: number;
-    lastPrice: number;
-    mode: "buy" | "sell";
-  };
-  type DeleteTarget = { ticker: string; name: string; units: number; lastPrice: number };
+  const [addOpen, setAddOpen] = useState(false);
   const [tradeTarget, setTradeTarget] = useState<TradeTarget | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TradeTarget | null>(null);
 
   // Portfolio chart zoom state
   const [perfRefLeft, setPerfRefLeft] = useState<number | null>(null);
@@ -318,7 +244,7 @@ function SummaryPage() {
     return Array.from(groups, ([name, value]) => ({
       name,
       value,
-      color: SECTOR_COLORS[name] ?? "#929aa5",
+      color: getSectorColor(name),
     }));
   }, [p.rows]);
 
@@ -328,7 +254,7 @@ function SummaryPage() {
         ticker: r.ticker.replace(".L", ""),
         name: r.name,
         value: +r.marketValueGBP.toFixed(2),
-        color: STOCK_PALETTE[i % STOCK_PALETTE.length],
+        color: PALETTE[i % PALETTE.length],
       })),
     [p.rows],
   );
@@ -358,16 +284,15 @@ function SummaryPage() {
       .filter((g) => g.rows.length);
   }, [visibleRows]);
 
-  const costBasis = p.cost + cashGBP;
   const lastValue = history.at(-1)?.value ?? 0;
-  const gainPct = costBasis > 0 ? (lastValue / costBasis - 1) * 100 : 0;
+  // The performance history leaves out cash, so compare it with the cost of the holdings alone.
+  const gainPct = p.cost > 0 ? (lastValue / p.cost - 1) * 100 : 0;
 
   return (
     <AppShell>
       {/* Page header */}
       <div className="mb-8">
-        <p className="eyebrow text-text-muted">Overview</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">Summary</h1>
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Summary</h1>
       </div>
 
       {/* HERO: KPI + performance chart */}
@@ -378,7 +303,7 @@ function SummaryPage() {
             {fmtGBP(p.totalValue)}
           </div>
           {holdings.length === 0 && (
-            <div className="mt-1 text-xs text-text-muted">No holdings data</div>
+            <div className="mt-1 text-xs text-text-muted">No holdings yet</div>
           )}
 
           <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-hairline pt-5">
@@ -391,13 +316,13 @@ function SummaryPage() {
               tone={p.dayChangeGBP}
             />
             <KpiRow
-              label="Unrealised G/L"
+              label="Gain on holdings"
               value={fmtGBPSigned(p.unrealisedGL)}
               sub={fmtPct(p.unrealisedPct)}
               tone={p.unrealisedGL}
             />
-            <KpiRow label="Realised G/L" value={fmtGBPSigned(realisedGL)} tone={realisedGL} />
-            <KpiRow label="Cost basis" value={fmtGBP(costBasis)} />
+            <KpiRow label="Gain from sales" value={fmtGBPSigned(realisedGL)} tone={realisedGL} />
+            <KpiRow label="Cost" value={fmtGBP(p.cost)} />
           </div>
         </div>
 
@@ -424,16 +349,16 @@ function SummaryPage() {
               {perfZoomDomain && (
                 <button
                   onClick={() => setPerfZoomDomain(null)}
-                  className="rounded px-2 py-1 text-[10px] border border-hairline text-[var(--primary)] hover:bg-canvas transition-colors"
+                  className="rounded px-2 py-1 text-xs border border-hairline text-[var(--primary)] hover:bg-canvas transition-colors"
                 >
                   ↺ Reset
                 </button>
               )}
               <select
+                aria-label="Compare with an index"
                 value={benchmark}
                 onChange={(e) => setBenchmark(e.target.value)}
                 className="num cursor-pointer rounded-md border border-hairline bg-[var(--surface-elevated)] px-2 py-1 text-xs text-text-muted transition-colors hover:text-text-body"
-                style={{ colorScheme: "dark" }}
               >
                 {BENCHMARKS.map((b) => (
                   <option key={b.ticker} value={b.ticker}>
@@ -441,7 +366,7 @@ function SummaryPage() {
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-4 gap-0.5 rounded-sm bg-[var(--surface-elevated)] p-1">
+              <div className="grid grid-cols-4 gap-0.5 rounded-sm sm:grid-cols-8 bg-[var(--surface-elevated)] p-1">
                 {RANGES.map((r) => (
                   <button
                     key={r}
@@ -449,7 +374,7 @@ function SummaryPage() {
                       setRange(r);
                       setPerfZoomDomain(null);
                     }}
-                    className={`rounded-xs px-2 py-1 font-mono text-xs uppercase tracking-[0.04em] tabular-nums transition-colors text-center ${
+                    className={`rounded-xs px-2 py-1 font-mono text-xs tabular-nums transition-colors text-center ${
                       range === r
                         ? "bg-[var(--primary)] text-[var(--on-primary)]"
                         : "text-text-muted hover:text-text-body"
@@ -470,17 +395,21 @@ function SummaryPage() {
             )}
             {!historyFetching && perfHistory.length === 0 && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg bg-canvas/80 backdrop-blur-sm">
-                <span className="text-2xl">📭</span>
+                <DotLoader size={40} className="opacity-40 [&_.dot-wave]:animate-none" />
                 <p className="text-sm font-medium text-text-muted">
-                  No data available for this range
+                  {holdings.length ? "No prices for this period" : "Nothing to show yet"}
                 </p>
-                <p className="text-xs text-text-muted opacity-60">Try a longer time period</p>
+                <p className="text-[13px] text-text-muted">
+                  {holdings.length
+                    ? "Try a longer one."
+                    : "Add a holding and your chart starts here."}
+                </p>
               </div>
             )}
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={mergedHistory}
-                margin={{ top: 10, right: 0, left: 0, bottom: 0 }}
+                margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
                 onMouseMove={handlePerfMouseMove}
                 onMouseDown={handlePerfMouseDown}
                 onMouseUp={handlePerfMouseUp}
@@ -493,11 +422,13 @@ function SummaryPage() {
                 }}
               >
                 <defs>
+                  <DotGridPattern />
                   <linearGradient id="perfGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#bdbbff" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="#bdbbff" stopOpacity={0} />
+                    <stop offset="0%" stopColor="var(--text-strong)" stopOpacity={0.08} />
+                    <stop offset="100%" stopColor="var(--text-strong)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
+                <CartesianGrid stroke="none" fill="url(#dot-grid)" />
                 <XAxis
                   dataKey="ts"
                   type="number"
@@ -538,13 +469,13 @@ function SummaryPage() {
                       : "Portfolio",
                   ]}
                 />
-                {costBasis > 0 && (
+                {p.cost > 0 && (
                   <ReferenceLine
-                    y={costBasis}
+                    y={p.cost}
                     stroke="var(--down)"
                     strokeDasharray="4 4"
                     label={{
-                      value: `Cost £${(costBasis / 1000).toFixed(1)}k`,
+                      value: `Cost £${(p.cost / 1000).toFixed(1)}k`,
                       fill: "var(--down)",
                       fontSize: 10,
                       position: "insideTopLeft",
@@ -554,7 +485,9 @@ function SummaryPage() {
                 <Area
                   type="monotone"
                   dataKey="value"
-                  stroke="#bdbbff"
+                  activeDot={ACTIVE_DOT}
+                  dot={endDot(mergedHistory.length)}
+                  stroke="var(--text-strong)"
                   strokeWidth={2}
                   fill="url(#perfGrad)"
                   isAnimationActive={false}
@@ -563,7 +496,7 @@ function SummaryPage() {
                   <Line
                     type="monotone"
                     dataKey="benchValue"
-                    stroke="var(--brand-magenta)"
+                    stroke="#c98f5a"
                     strokeWidth={1.5}
                     strokeDasharray="5 3"
                     dot={false}
@@ -591,8 +524,7 @@ function SummaryPage() {
       {/* RETURNS BY PERIOD */}
       <section className="mt-8 overflow-hidden rounded-sm border border-hairline bg-surface">
         <div className="border-b border-hairline px-6 py-4">
-          <p className="eyebrow text-text-muted">Performance</p>
-          <h2 className="mt-1 text-base font-medium tracking-[-0.01em] text-text-strong">
+          <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">
             Returns by period
           </h2>
           <p className="mt-1 text-xs text-text-muted">
@@ -618,6 +550,7 @@ function SummaryPage() {
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
+                  rootTabIndex={-1}
                   data={sectorData}
                   dataKey="value"
                   nameKey="name"
@@ -643,10 +576,10 @@ function SummaryPage() {
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
             {sectorData.map((s) => (
               <li key={s.name} className="flex items-center gap-2 truncate">
-                <span className="size-2 rounded-sm shrink-0" style={{ background: s.color }} />
+                <span className="size-2 rounded-full shrink-0" style={{ background: s.color }} />
                 <span className="truncate text-text-muted">{s.name}</span>
                 <span className="num ml-auto text-text-body">
                   {((s.value / p.marketValue) * 100).toFixed(1)}%
@@ -661,6 +594,7 @@ function SummaryPage() {
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
+                  rootTabIndex={-1}
                   data={stockData}
                   dataKey="value"
                   nameKey="ticker"
@@ -686,10 +620,10 @@ function SummaryPage() {
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
             {stockData.map((s) => (
               <li key={s.ticker} className="flex items-center gap-2 truncate">
-                <span className="size-2 shrink-0 rounded-sm" style={{ background: s.color }} />
+                <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} />
                 <span className="truncate text-text-muted">{s.name}</span>
                 <span className="num ml-auto text-text-body">
                   {p.marketValue > 0 ? ((s.value / p.marketValue) * 100).toFixed(1) : "0.0"}%
@@ -705,7 +639,7 @@ function SummaryPage() {
               <BarChart
                 data={moversData}
                 layout="vertical"
-                margin={{ top: 4, right: 12, left: 12, bottom: 0 }}
+                margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
               >
                 <XAxis type="number" hide />
                 <YAxis
@@ -724,7 +658,7 @@ function SummaryPage() {
                   cursor={{ fill: "rgba(0,0,0,0.04)" }}
                 />
                 <ReferenceLine x={0} stroke={CHART_GRID} />
-                <Bar dataKey="pct">
+                <Bar dataKey="pct" shape={DotBar}>
                   {moversData.map((m) => (
                     <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
                   ))}
@@ -740,7 +674,7 @@ function SummaryPage() {
               <BarChart
                 data={ytdMoversData}
                 layout="vertical"
-                margin={{ top: 4, right: 12, left: 12, bottom: 0 }}
+                margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
               >
                 <XAxis type="number" hide />
                 <YAxis
@@ -759,7 +693,7 @@ function SummaryPage() {
                   cursor={{ fill: "rgba(0,0,0,0.04)" }}
                 />
                 <ReferenceLine x={0} stroke={CHART_GRID} />
-                <Bar dataKey="pct">
+                <Bar dataKey="pct" shape={DotBar}>
                   {ytdMoversData.map((m) => (
                     <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
                   ))}
@@ -774,13 +708,13 @@ function SummaryPage() {
       <section className="mt-8 rounded-sm border border-hairline bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-6 py-4">
           <div>
-            <p className="eyebrow text-text-muted">Holdings</p>
-            <h2 className="mt-1 text-base font-medium tracking-[-0.01em] text-text-strong">
-              Positions
-            </h2>
+            <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">Positions</h2>
           </div>
           <div className="flex items-center gap-3">
-            <AddHoldingDialog />
+            <Button onClick={() => setAddOpen(true)}>
+              <Plus className="size-4" />
+              Add holding
+            </Button>
           </div>
         </div>
 
@@ -795,7 +729,7 @@ function SummaryPage() {
                   Units held
                 </TableHead>
                 <TableHead className="text-right" rowSpan={2}>
-                  Price (p)
+                  Price
                 </TableHead>
                 <TableHead className="text-right" rowSpan={2}>
                   Value (£)
@@ -828,13 +762,13 @@ function SummaryPage() {
                   <TableRow
                     className={
                       g.bucket === "Fund"
-                        ? "bg-[var(--brand-periwinkle)]/[0.08] hover:bg-[var(--brand-periwinkle)]/[0.08]"
+                        ? "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                         : "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                     }
                   >
                     <TableCell
                       colSpan={8}
-                      className={`px-6 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
+                      className={`px-6 py-2 font-mono text-[13px] font-semibold ${
                         g.bucket === "Fund"
                           ? "text-[var(--brand-periwinkle)]"
                           : "text-[var(--text-muted)]"
@@ -844,18 +778,13 @@ function SummaryPage() {
                     </TableCell>
                   </TableRow>
                   {g.rows.map((r) => {
-                    const pricePence = r.currency === "GBp" ? r.lastPrice : r.lastPrice * 100;
                     const unitsFmt = new Intl.NumberFormat("en-GB", {
                       minimumFractionDigits: 0,
                       maximumFractionDigits: 4,
                     }).format(r.units);
-                    const priceFmt = new Intl.NumberFormat("en-GB", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    }).format(pricePence);
                     return (
                       <TableRow key={r.ticker}>
-                        <TableCell className="pl-6">
+                        <TableCell className="sticky left-0 z-[1] max-w-[150px] bg-surface pl-4 sm:max-w-none sm:pl-6">
                           <Link
                             to="/fundamentals"
                             search={{ ticker: r.ticker }}
@@ -863,12 +792,12 @@ function SummaryPage() {
                           >
                             {r.name}
                           </Link>
-                          <span className="font-mono text-[11px] uppercase text-text-muted">
-                            {r.ticker}
-                          </span>
+                          <span className="font-mono text-[13px] text-text-muted">{r.ticker}</span>
                         </TableCell>
                         <TableNumericCell className="text-text-body">{unitsFmt}</TableNumericCell>
-                        <TableNumericCell className="text-text-body">{priceFmt}</TableNumericCell>
+                        <TableNumericCell className="text-text-body">
+                          {r.lastPrice > 0 ? fmtPrice(r.lastPrice, r.currency) : "—"}
+                        </TableNumericCell>
                         <TableNumericCell className="text-text-body">
                           {fmtGBP(r.marketValueGBP)}
                         </TableNumericCell>
@@ -883,38 +812,12 @@ function SummaryPage() {
                         <TableNumericCell className={dirClass(r.unrealisedPct)}>
                           {fmtPct(r.unrealisedPct)}
                         </TableNumericCell>
-                        <TableCell className="pr-4">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              title="Trade"
-                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm text-[var(--up)] opacity-60 transition-all hover:bg-[var(--up)]/10 hover:opacity-100"
-                              onClick={() =>
-                                setTradeTarget({
-                                  ticker: r.ticker,
-                                  name: r.name,
-                                  units: r.units,
-                                  lastPrice: r.lastPrice,
-                                  mode: "buy",
-                                })
-                              }
-                            >
-                              <ArrowLeftRight className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              title="Delete"
-                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm text-[var(--down)] opacity-60 transition-all hover:bg-[var(--down)]/10 hover:opacity-100"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  ticker: r.ticker,
-                                  name: r.name,
-                                  units: r.units,
-                                  lastPrice: r.lastPrice,
-                                })
-                              }
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                        <TableCell className="bg-surface pr-4 md:sticky md:right-0 md:z-[1]">
+                          <RowActions
+                            holding={r}
+                            onTrade={setTradeTarget}
+                            onRemove={setDeleteTarget}
+                          />
                         </TableCell>
                       </TableRow>
                     );
@@ -924,8 +827,8 @@ function SummaryPage() {
             </TableBody>
             {grouped.length > 0 && (
               <TableFooter>
-                <TableRow className="border-t-2 border-[var(--brand-periwinkle)]/40">
-                  <TableCell className="pl-6 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-periwinkle)]">
+                <TableRow className="border-t-2 border-hairline">
+                  <TableCell className="pl-6 font-mono text-[13px] font-semibold text-[var(--brand-periwinkle)]">
                     Total
                   </TableCell>
                   <TableCell />
@@ -952,541 +855,14 @@ function SummaryPage() {
         </div>
       </section>
 
-      <SummaryTradeDialog
-        target={tradeTarget}
-        onClose={() => setTradeTarget(null)}
-        onSuccess={() => queryClient.invalidateQueries({ queryKey: ["portfolio"] })}
-      />
-      <SummaryDeleteDialog
+      <AddHoldingDialog open={addOpen} onClose={() => setAddOpen(false)} />
+      <TradeDialog target={tradeTarget} onClose={() => setTradeTarget(null)} />
+      <RemoveHoldingDialog
         target={deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        onSellInstead={() => deleteTarget && setTradeTarget({ ...deleteTarget, mode: "sell" })}
-        onDeleted={() => queryClient.invalidateQueries({ queryKey: ["portfolio"] })}
+        onSell={setTradeTarget}
       />
     </AppShell>
-  );
-}
-
-function SummaryTradeDialog({
-  target,
-  onClose,
-  onSuccess,
-}: {
-  target: {
-    ticker: string;
-    name: string;
-    units: number;
-    lastPrice: number;
-    mode: "buy" | "sell";
-  } | null;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [mode, setMode] = useState<"buy" | "sell">("buy");
-  const [tradeUnits, setTradeUnits] = useState("");
-  const [price, setPrice] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (target) {
-      setMode(target.mode);
-      setPrice(target.lastPrice.toFixed(1));
-      setTradeUnits("");
-      setDate(new Date().toISOString().split("T")[0]);
-      setError("");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.ticker, target?.mode]);
-
-  const handleSubmit = async () => {
-    const u = parseFloat(tradeUnits);
-    if (!u || u <= 0) {
-      setError("Enter a valid number of units.");
-      return;
-    }
-    if (mode === "sell" && target && u > target.units) {
-      setError(`Cannot sell more than ${target.units} units.`);
-      return;
-    }
-    const p = parseFloat(price);
-    if (!p || p <= 0) {
-      setError("Enter a valid price in pence.");
-      return;
-    }
-    setLoading(true);
-    setError("");
-    try {
-      if (mode === "buy") {
-        await addLot({
-          data: { ticker: target!.ticker, units: u, price: p, date },
-        });
-      } else {
-        await sellUnits({ data: { ticker: target!.ticker, units: u, price: p, date } });
-      }
-      onSuccess();
-      onClose();
-    } catch {
-      setError("Something went wrong.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle className="font-mono">
-            {target?.ticker}
-            <span className="ml-2 text-sm font-normal text-text-muted">{target?.name}</span>
-          </DialogTitle>
-        </DialogHeader>
-        <div className="flex gap-1 rounded-lg border border-hairline bg-canvas p-1">
-          {(["buy", "sell"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              className={`flex-1 cursor-pointer rounded-md py-1.5 text-sm font-semibold transition-all ${mode === m ? (m === "buy" ? "bg-[var(--up)] text-[var(--canvas-dark)]" : "bg-[var(--down)] text-white") : "text-text-muted hover:text-text-strong"}`}
-              onClick={() => {
-                setMode(m);
-                setError("");
-              }}
-            >
-              {m === "buy" ? "Buy" : "Sell"}
-            </button>
-          ))}
-        </div>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Units</label>
-            <div className="flex gap-2">
-              <Input
-                type="number"
-                min="0"
-                step="any"
-                value={tradeUnits}
-                onChange={(e) => setTradeUnits(e.target.value)}
-                placeholder="0"
-                className="border-hairline bg-canvas text-text-strong placeholder:text-text-muted"
-              />
-              {mode === "sell" && target && (
-                <Button
-                  type="button"
-                  variant="ghost-line"
-                  size="sm"
-                  className="shrink-0 border-hairline text-xs text-text-muted"
-                  onClick={() => setTradeUnits(String(target.units))}
-                >
-                  Max
-                </Button>
-              )}
-            </div>
-            {mode === "sell" && target && (
-              <p className="mt-1 text-xs text-text-muted">Available: {target.units} units</p>
-            )}
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">
-              {mode === "buy" ? "Buy price (pence)" : "Sell price (pence)"}
-            </label>
-            <Input
-              type="number"
-              min="0"
-              step="any"
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Date</label>
-            <Input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          {error && <p className="text-xs text-[var(--down)]">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" className="text-text-muted" onClick={onClose} disabled={loading}>
-            Cancel
-          </Button>
-          <Button
-            className={
-              mode === "buy"
-                ? "bg-[var(--up)] text-[var(--canvas-dark)] hover:bg-[var(--up)]/90"
-                : "bg-[var(--down)] text-white hover:bg-[var(--down)]/90"
-            }
-            onClick={handleSubmit}
-            disabled={loading}
-          >
-            {loading ? (mode === "buy" ? "Buying…" : "Selling…") : mode === "buy" ? "Buy" : "Sell"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function SummaryDeleteDialog({
-  target,
-  onClose,
-  onSellInstead,
-  onDeleted,
-}: {
-  target: { ticker: string; name: string } | null;
-  onClose: () => void;
-  onSellInstead: () => void;
-  onDeleted: () => void;
-}) {
-  const [loading, setLoading] = useState(false);
-  const handleDelete = async () => {
-    if (!target) return;
-    setLoading(true);
-    try {
-      await deleteHolding({ data: { ticker: target.ticker } });
-      onDeleted();
-      onClose();
-    } finally {
-      setLoading(false);
-    }
-  };
-  return (
-    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Remove {target?.ticker}?</AlertDialogTitle>
-          <AlertDialogDescription className="text-text-muted">
-            This will permanently delete{" "}
-            <span className="font-semibold text-text-strong">{target?.name}</span> and all its lots.
-            Did you mean to <span className="font-semibold text-text-strong">sell</span> instead?
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter className="flex-wrap gap-2 sm:flex-nowrap">
-          <AlertDialogCancel
-            onClick={onClose}
-            className="border-hairline bg-transparent text-text-muted hover:bg-canvas hover:text-text-strong sm:mt-0"
-          >
-            Cancel
-          </AlertDialogCancel>
-          <Button
-            variant="ghost-line"
-            className="border-[var(--up)]/40 text-[var(--up)] hover:bg-[var(--up)]/10"
-            onClick={() => {
-              onSellInstead();
-              onClose();
-            }}
-          >
-            Sell Instead
-          </Button>
-          <Button variant="destructive" onClick={handleDelete} disabled={loading}>
-            {loading ? "Deleting…" : "Delete"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-function AddHoldingDialog() {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [priceLocked, setPriceLocked] = useState(false);
-  const [form, setForm] = useState({ ticker: "", dateBought: "", price: "", units: "" });
-  const [tickerSearch, setTickerSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [debouncedTicker, setDebouncedTicker] = useState("");
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!tickerSearch) {
-      setDebouncedSearch("");
-      return;
-    }
-    const t = setTimeout(() => setDebouncedSearch(tickerSearch), 280);
-    return () => clearTimeout(t);
-  }, [tickerSearch]);
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedTicker(form.ticker.trim().toUpperCase()), 600);
-    return () => clearTimeout(t);
-  }, [form.ticker]);
-
-  const { data: suggestions = [] } = useQuery({
-    queryKey: ["ticker-search", debouncedSearch],
-    queryFn: () => searchTicker({ data: { query: debouncedSearch } }),
-    enabled: debouncedSearch.length >= 1,
-    staleTime: 30_000,
-  });
-
-  const { data: autoPrice, isFetching: priceFetching } = useQuery({
-    queryKey: ["price-for-date", debouncedTicker, form.dateBought],
-    queryFn: () => getPriceForDate({ data: { ticker: debouncedTicker, date: form.dateBought } }),
-    enabled: debouncedTicker.length >= 1 && !!form.dateBought && !priceLocked,
-    staleTime: 60_000,
-  });
-
-  useEffect(() => {
-    if (!priceLocked && autoPrice?.price && autoPrice.price > 0) {
-      setForm((f) => ({ ...f, price: autoPrice.price.toFixed(2) }));
-    }
-  }, [autoPrice, priceLocked]);
-
-  type AddData = {
-    ticker: string;
-    units: number;
-    dateBought: string;
-    price?: number;
-    bucket: "Fund" | "Stock";
-    allocTarget: number;
-  };
-  const { mutateAsync, isPending } = useMutation({
-    mutationFn: (data: AddData) => addHolding({ data: { ...data, deductCash: true } }),
-    onMutate: async (vars) => {
-      await queryClient.cancelQueries({ queryKey: ["portfolio"] });
-      const prev = queryClient.getQueryData<{
-        holdings: Holding[];
-        cashGBP: number;
-        realisedGL: number;
-      }>(["portfolio"]);
-      const optimistic: Holding = {
-        ticker: vars.ticker,
-        name: vars.ticker,
-        bucket: vars.bucket,
-        sector: "",
-        units: vars.units,
-        avgBuyP: vars.price ?? 0,
-        currency: "GBp",
-        lastPrice: vars.price ?? 0,
-        prevClose: 0,
-        dayLow: 0,
-        dayHigh: 0,
-        yearLow: 0,
-        yearHigh: 0,
-        volume: 0,
-        avgVol3m: 0,
-        marketTime: "",
-        targetP: 0,
-        allocTarget: vars.allocTarget,
-        holdPeriodDays: 0,
-        spark: [],
-      };
-      queryClient.setQueryData(["portfolio"], (old: typeof prev) => ({
-        ...old,
-        holdings: [...(old?.holdings ?? []), optimistic],
-      }));
-      return { prev };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(["portfolio"], ctx.prev);
-      toast.error("Failed to add holding");
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["portfolio"] });
-      toast.success("Holding added");
-    },
-  });
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    try {
-      await mutateAsync({
-        ticker: form.ticker,
-        units: parseFloat(form.units),
-        dateBought: form.dateBought,
-        ...(priceLocked && form.price ? { price: parseFloat(form.price) } : {}),
-        bucket: form.ticker.startsWith("0P") ? "Fund" : "Stock",
-        allocTarget: 0,
-      });
-      setOpen(false);
-      setForm({ ticker: "", dateBought: "", price: "", units: "" });
-      setPriceLocked(false);
-      setTickerSearch("");
-      setDebouncedSearch("");
-      setDebouncedTicker("");
-      setShowSuggestions(false);
-    } catch {
-      setError("Failed to add holding. Please try again.");
-    }
-  }
-
-  const FieldLabel = ({ children }: { children: React.ReactNode }) => (
-    <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-      {children}
-    </label>
-  );
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(v) => {
-        setOpen(v);
-        if (!v) {
-          setTickerSearch("");
-          setDebouncedSearch("");
-          setDebouncedTicker("");
-          setShowSuggestions(false);
-          setPriceLocked(false);
-          setError("");
-        }
-      }}
-    >
-      <DialogTrigger asChild>
-        <button className="flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-active)]">
-          <Plus className="size-3.5" />
-          Add holding
-        </button>
-      </DialogTrigger>
-      <DialogContent className="max-w-sm border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle>Add holding</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="relative col-span-2">
-                <FieldLabel>Ticker</FieldLabel>
-                <Input
-                  required
-                  placeholder="e.g. AAPL or search…"
-                  value={form.ticker}
-                  onChange={(e) => {
-                    const v = e.target.value.toUpperCase();
-                    setForm({ ...form, ticker: v });
-                    setTickerSearch(v);
-                    setShowSuggestions(true);
-                  }}
-                  onFocus={() => setShowSuggestions(true)}
-                  onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
-                  className="border-hairline bg-canvas text-text-strong"
-                  autoComplete="off"
-                />
-                {showSuggestions && suggestions.length > 0 && (
-                  <ul className="absolute left-0 right-0 top-full z-50 mt-1 max-h-52 overflow-auto rounded-sm border border-[var(--hairline)] bg-[var(--surface-elevated)] py-1">
-                    {suggestions.slice(0, 8).map((s) => (
-                      <li
-                        key={s.ticker}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setForm({ ...form, ticker: s.ticker });
-                          setTickerSearch("");
-                          setDebouncedSearch("");
-                          setShowSuggestions(false);
-                        }}
-                        className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-[var(--surface-elevated)]"
-                      >
-                        <span className="num w-24 shrink-0 text-xs font-semibold text-[var(--primary)]">
-                          {s.ticker}
-                        </span>
-                        <span className="truncate text-xs text-text-muted">{s.name}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div>
-                <FieldLabel>Units</FieldLabel>
-                <Input
-                  required
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="0"
-                  value={form.units}
-                  onChange={(e) => setForm({ ...form, units: e.target.value })}
-                  className="border-hairline bg-canvas text-text-strong"
-                />
-              </div>
-            </div>
-
-            <div>
-              <FieldLabel>Date Bought</FieldLabel>
-              <Input
-                required
-                type="date"
-                value={form.dateBought}
-                onChange={(e) => setForm({ ...form, dateBought: e.target.value })}
-                className="border-hairline bg-canvas text-text-strong"
-              />
-            </div>
-
-            <div>
-              <FieldLabel>Price at Purchase</FieldLabel>
-              <div className="relative">
-                <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder={priceLocked ? "Enter price (pence)" : "Auto-detect"}
-                  value={form.price}
-                  onChange={(e) => {
-                    setForm({ ...form, price: e.target.value });
-                    setPriceLocked(true);
-                  }}
-                  className={`border bg-canvas pr-9 text-text-strong transition-colors ${
-                    priceFetching && !priceLocked
-                      ? "border-[var(--primary)]/60"
-                      : !priceLocked && autoPrice?.price && autoPrice.price > 0
-                        ? "border-[var(--up)]/60"
-                        : "border-hairline"
-                  }`}
-                />
-                <button
-                  type="button"
-                  title={priceLocked ? "Restore auto-detect" : "Enter price manually"}
-                  onClick={() => setPriceLocked((l) => !l)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted transition-colors hover:text-text-strong"
-                >
-                  {priceFetching && !priceLocked ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-[var(--primary)]" />
-                  ) : priceLocked ? (
-                    <Unlock className="h-4 w-4 text-[#fc4c02]" />
-                  ) : (
-                    <Lock className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-              <p className="mt-1.5 text-[11px] text-text-muted">
-                {priceFetching && !priceLocked
-                  ? "Fetching price from Yahoo Finance…"
-                  : priceLocked
-                    ? "Manual — click the unlock icon to restore auto-detect."
-                    : !priceLocked && autoPrice?.price && autoPrice.price > 0
-                      ? "✓ Price fetched from Yahoo Finance."
-                      : "Price will be fetched automatically from Yahoo Finance."}
-              </p>
-            </div>
-
-            {error && <p className="text-xs text-[var(--down)]">{error}</p>}
-          </div>
-          <DialogFooter className="mt-4">
-            <Button
-              variant="ghost"
-              className="text-text-muted"
-              type="button"
-              onClick={() => setOpen(false)}
-              disabled={isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="default"
-              disabled={isPending}
-              className="active:scale-[0.98]"
-            >
-              {isPending ? "Adding…" : "Add holding"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -1503,7 +879,7 @@ function KpiRow({
 }) {
   return (
     <div>
-      <div className="text-[11px] uppercase tracking-wider text-text-muted">{label}</div>
+      <div className="text-[13px] text-text-muted">{label}</div>
       <div
         className={`num mt-1 text-base font-semibold ${tone === undefined ? "text-text-body" : dirClass(tone)}`}
       >
@@ -1511,7 +887,7 @@ function KpiRow({
       </div>
       {sub && (
         <div
-          className={`num text-[11px] ${tone === undefined ? "text-text-muted" : dirClass(tone)}`}
+          className={`num text-[13px] ${tone === undefined ? "text-text-muted" : dirClass(tone)}`}
         >
           {sub}
         </div>
@@ -1570,7 +946,7 @@ function PeriodReturnTile({
         </div>
         {partial && (
           <div
-            className="mt-1 font-mono text-[10px] uppercase tracking-[0.08em] text-text-muted"
+            className="mt-1 font-mono text-xs text-text-muted"
             title={`Only ${data.covered} of ${data.total} holdings have price history covering ${period}.`}
           >
             {data.covered}/{data.total} holdings
@@ -1593,8 +969,8 @@ function Card({
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
       <div className="mb-3">
-        <p className="eyebrow text-text-muted">{title}</p>
-        {subtitle && <p className="mt-1 text-[11px] text-text-muted opacity-70">{subtitle}</p>}
+        <p className="eyebrow">{title}</p>
+        {subtitle && <p className="mt-1 text-[13px] text-text-muted">{subtitle}</p>}
       </div>
       {children}
     </div>

@@ -4,6 +4,8 @@ import {
   Link,
   createRootRouteWithContext,
   redirect,
+  rootRouteId,
+  type ErrorComponentProps,
   useRouter,
   HeadContent,
   Scripts,
@@ -11,6 +13,7 @@ import {
 import { Suspense, useEffect, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { RouteProgress } from "@/components/RouteProgress";
+import { DotNumber, DotTide } from "@/components/Dots";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { ThemeProvider, themeInitScript } from "@/components/ThemeProvider";
@@ -22,38 +25,23 @@ import { getSettings } from "@/fns/settings";
 
 const PUBLIC_PATHS = ["/", "/community", "/login", "/privacy", "/terms"];
 
-/** Low-opacity brand gradient ribbon echo for the full-screen state bands. */
-function StateRibbon() {
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 opacity-[0.18]"
-      style={{
-        background:
-          "radial-gradient(60% 55% at 78% 30%, rgba(189,187,255,0.5) 0%, transparent 60%)," +
-          "radial-gradient(50% 50% at 20% 80%, rgba(252,76,2,0.45) 0%, transparent 55%)",
-      }}
-    />
-  );
-}
-
 function NotFoundComponent() {
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[var(--canvas-dark)] px-6 text-[var(--on-dark)]">
-      <StateRibbon />
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-canvas px-6 text-text-body">
+      <DotTide />
       <div className="relative max-w-lg text-center">
         <div className="mb-8 flex items-center justify-center">
-          <Logo size={22} showWordmark onDark />
+          <Logo size={22} />
         </div>
-        <p className="eyebrow text-white/50">404 Not Found</p>
-        <h1 className="mt-4 text-6xl font-medium leading-[1.05] tracking-[-0.02em] text-[var(--on-dark)] md:text-7xl">
+        <DotNumber value="404" className="mx-auto h-28" />
+        <h1 className="mt-8 text-4xl font-medium leading-[1.05] tracking-[-0.02em] text-text-strong md:text-5xl">
           Page not found
         </h1>
-        <p className="mt-4 text-white/60">
+        <p className="mt-4 text-text-muted">
           The page you're looking for doesn't exist or has been moved.
         </p>
         <div className="mt-8 flex justify-center">
-          <Button variant="mint" asChild>
+          <Button variant="default" asChild>
             <Link to="/">Go home</Link>
           </Button>
         </div>
@@ -62,7 +50,7 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
@@ -70,22 +58,22 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   }, [error]);
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[var(--canvas-dark)] px-6 text-[var(--on-dark)]">
-      <StateRibbon />
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-canvas px-6 text-text-body">
+      <DotTide />
       <div className="relative max-w-lg text-center">
         <div className="mb-8 flex items-center justify-center">
-          <Logo size={22} showWordmark onDark />
+          <Logo size={22} />
         </div>
-        <p className="eyebrow text-white/50">Error</p>
-        <h1 className="mt-4 text-5xl font-medium leading-[1.05] tracking-[-0.02em] text-[var(--on-dark)] md:text-6xl">
+
+        <h1 className="mt-4 text-5xl font-medium leading-[1.05] tracking-[-0.02em] text-text-strong md:text-6xl">
           This page didn't load
         </h1>
-        <p className="mt-4 text-white/60">
+        <p className="mt-4 text-text-muted">
           Something went wrong on our end. You can try refreshing or head back home.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Button
-            variant="mint"
+            variant="default"
             onClick={() => {
               router.invalidate();
               reset();
@@ -93,11 +81,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
           >
             Try again
           </Button>
-          <Button
-            variant="ghost-line"
-            className="border-[rgba(242,239,231,0.25)] text-[var(--on-dark)] hover:bg-[rgba(242,239,231,0.08)]"
-            asChild
-          >
+          <Button variant="ghost-line" asChild>
             <a href="/">Go home</a>
           </Button>
         </div>
@@ -107,7 +91,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  beforeLoad: async ({ location, context }) => {
+  beforeLoad: async ({ location, context, matches }) => {
     const isPublic =
       PUBLIC_PATHS.includes(location.pathname) ||
       location.pathname.startsWith("/api") ||
@@ -122,7 +106,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     });
 
     if (!session) {
-      if (!isPublic) throw redirect({ to: "/login" });
+      // An address that doesn't exist should say so, not ask for a sign-in.
+      const exists = matches.at(-1)?.routeId !== rootRouteId;
+      if (!isPublic && exists) throw redirect({ to: "/login", search: { next: location.href } });
       return {};
     }
 
@@ -154,7 +140,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,400;0,14..32,500;0,14..32,600;1,14..32,400&family=JetBrains+Mono:wght@400;500;600;700&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap",
       },
     ],
     scripts: [{ children: themeInitScript }],

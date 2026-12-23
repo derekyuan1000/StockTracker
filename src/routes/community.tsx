@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { TrendingUp, Users } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { TradeChip } from "@/components/TradeChip";
+import { fmtDate, fmtGBP, fmtPrice, tradeCurrency } from "@/lib/format";
 import { getPublicFeed, getPublicLeaderboard } from "@/fns/public";
 import type { PublicTrade, LeaderboardEntry } from "@/fns/public";
 
@@ -10,29 +12,13 @@ export const Route = createFileRoute("/community")({
   component: CommunityPage,
 });
 
-function BuySellChip({ type }: { type: "buy" | "sell" }) {
-  return (
-    <span
-      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] ${
-        type === "buy"
-          ? "bg-[color-mix(in_srgb,var(--up)_15%,transparent)] text-[var(--up)]"
-          : "bg-[color-mix(in_srgb,var(--down)_15%,transparent)] text-[var(--down)]"
-      }`}
-    >
-      {type}
-    </span>
-  );
-}
-
 function FeedRow({ trade }: { trade: PublicTrade }) {
   return (
-    <div className="grid grid-cols-[auto_1fr_auto] items-center gap-4 border-b border-hairline py-3.5 last:border-0">
-      <BuySellChip type={trade.type as "buy" | "sell"} />
+    <div className="grid grid-cols-[3.75rem_1fr_auto] items-center gap-4 border-b border-hairline py-3.5 last:border-0">
+      <TradeChip type={trade.type} />
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs uppercase tracking-[0.05em] text-text-strong">
-            {trade.ticker}
-          </span>
+          <span className="font-mono text-xs text-text-strong">{trade.ticker}</span>
           {trade.name ? (
             <>
               <span className="text-text-muted opacity-40">·</span>
@@ -40,16 +26,20 @@ function FeedRow({ trade }: { trade: PublicTrade }) {
             </>
           ) : null}
         </div>
-        <div className="mt-0.5 flex items-center gap-3 font-mono text-[11px] tabular-nums text-text-muted">
-          <span>{trade.units.toFixed(3)} units</span>
-          <span>@ {trade.price.toFixed(2)}p</span>
-          <span>£{(trade.amountGBP / 100).toFixed(2)}</span>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 font-mono text-[13px] tabular-nums text-text-muted">
+          <span className="whitespace-nowrap">
+            {trade.units.toLocaleString("en-GB", { maximumFractionDigits: 3 })} units
+          </span>
+          <span className="whitespace-nowrap">
+            at {fmtPrice(trade.price, tradeCurrency(trade))}
+          </span>
+          <span>{fmtGBP(trade.amountGBP)}</span>
         </div>
       </div>
       <div className="text-right">
         <span className="block text-sm font-medium text-text-body">{trade.displayName}</span>
-        <span className="block font-mono text-[11px] tabular-nums text-text-muted">
-          {trade.date}
+        <span className="block font-mono text-[13px] tabular-nums text-text-muted">
+          {fmtDate(trade.date)}
         </span>
       </div>
     </div>
@@ -72,7 +62,8 @@ function PctCell({ value }: { value: number | null }) {
   );
 }
 
-const ROW_COLS = "grid-cols-[2rem_1fr_5.5rem_5.5rem_4rem_4rem]";
+const ROW_COLS =
+  "grid-cols-[1.25rem_1fr_4.5rem_4rem] sm:grid-cols-[2rem_1fr_5.5rem_5.5rem_4rem_4rem]";
 
 function LeaderboardRow({ entry, rank }: { entry: LeaderboardEntry; rank: number }) {
   return (
@@ -84,15 +75,16 @@ function LeaderboardRow({ entry, rank }: { entry: LeaderboardEntry; rank: number
       <span className="text-center font-mono text-sm tabular-nums text-text-muted">{rank}</span>
       <span className="text-sm font-medium text-text-strong">{entry.displayName}</span>
       <span className="text-right font-mono text-sm tabular-nums text-text-muted">
-        {entry.gainGBP >= 0 ? "+" : ""}£{Math.abs(entry.gainGBP).toFixed(0)}
+        {entry.gainGBP < 0 ? "−" : "+"}£
+        {Math.abs(Math.round(entry.gainGBP)).toLocaleString("en-GB")}
       </span>
       <span className="text-right">
         <PctCell value={entry.gainPct} />
       </span>
-      <span className="text-right">
+      <span className="hidden text-right sm:block">
         <PctCell value={entry.monthGainPct} />
       </span>
-      <span className="text-right">
+      <span className="hidden text-right sm:block">
         <PctCell value={entry.yearGainPct} />
       </span>
     </Link>
@@ -190,15 +182,13 @@ function LeaderboardTab() {
   return (
     <div className="pt-2">
       {/* Column headers */}
-      <div
-        className={`mb-2 grid ${ROW_COLS} gap-4 font-mono text-[10px] uppercase tracking-[0.08em]`}
-      >
+      <div className={`mb-2 grid ${ROW_COLS} gap-4 font-mono text-xs `}>
         <span className="text-center text-text-muted">#</span>
-        <span className="text-text-muted">Trader</span>
-        <span className="text-right">{colHeader("G/L", "gl")}</span>
+        <span className="text-text-muted">Member</span>
+        <span className="text-right">{colHeader("Gain", "gl")}</span>
         <span className="text-right">{colHeader("Return", "return")}</span>
-        <span className="text-right">{colHeader("1M", "1m")}</span>
-        <span className="text-right">{colHeader("1Y", "1y")}</span>
+        <span className="hidden text-right sm:block">{colHeader("1M", "1m")}</span>
+        <span className="hidden text-right sm:block">{colHeader("1Y", "1y")}</span>
       </div>
 
       {sorted.map((e, i) => (
@@ -215,8 +205,7 @@ function CommunityPage() {
     <AppShell>
       {/* Page header */}
       <div className="mb-8">
-        <p className="eyebrow text-text-muted">Community</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">Community</h1>
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Community</h1>
         <p className="mt-2 max-w-xl text-[15px] text-text-muted">
           Trades and portfolio performance from public members.
         </p>
@@ -233,7 +222,7 @@ function CommunityPage() {
                 tab === t ? "text-text-strong" : "text-text-muted hover:text-text-body"
               }`}
             >
-              <span className="relative inline-block font-mono text-sm font-medium uppercase tracking-[0.05em]">
+              <span className="relative inline-block capitalize font-mono text-sm font-medium">
                 {t}
                 {tab === t && (
                   <span className="absolute -bottom-2 left-0 right-0 h-0.5 bg-[var(--brand-periwinkle)]" />

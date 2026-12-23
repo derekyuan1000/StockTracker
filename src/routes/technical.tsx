@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, useRef } from "react";
 import { z } from "zod";
 import { Search } from "lucide-react";
+import { fmtPrice } from "@/lib/format";
 import { AppShell } from "@/components/AppShell";
 import { TechnicalChart } from "@/components/TechnicalChart";
 import { getPortfolio } from "@/fns/holdings";
@@ -76,8 +77,7 @@ function TechnicalPage() {
     <AppShell>
       {/* ── Page header ───────────────────────────────────────────────────── */}
       <div className="mb-6">
-        <p className="eyebrow text-text-muted">Charts</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">
           Technical Analysis
         </h1>
       </div>
@@ -146,7 +146,7 @@ function TechnicalPage() {
               <button
                 key={h.ticker}
                 onClick={() => submitTicker(h.ticker)}
-                className={`num rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                className={`num rounded px-2 py-0.5 text-[13px] font-medium transition-colors ${
                   h.ticker === currentTicker
                     ? "bg-[var(--primary)]/10 text-[var(--primary)] ring-1 ring-[var(--primary)]/30"
                     : "border border-hairline text-text-muted hover:border-[var(--primary)]/40 hover:text-text-body"
@@ -164,12 +164,7 @@ function TechnicalPage() {
             <span className="text-sm text-text-muted">{holding.name}</span>
             {holding.lastPrice != null && (
               <span className="num text-xl font-semibold text-text-strong">
-                {holding.currency === "GBP"
-                  ? "£"
-                  : holding.currency === "GBp"
-                    ? ""
-                    : `${holding.currency} `}
-                {holding.lastPrice.toFixed(holding.currency === "GBP" ? 2 : 0)}
+                {fmtPrice(holding.lastPrice, holding.currency)}
               </span>
             )}
             {holding.prevClose != null && holding.lastPrice != null && (

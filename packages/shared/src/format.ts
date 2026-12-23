@@ -93,7 +93,7 @@ export const fmtMarketTime = (iso: string): string => {
       timeZoneName: "short",
     }).formatToParts(d);
     const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-    return `${get("hour")}:${get("minute")} ${get("timeZoneName")}`;
+    return `${get("hour")}:${get("minute")} ${get("timeZoneName").replace("GMT+0", "GMT")}`;
   } catch {
     return "—";
   }

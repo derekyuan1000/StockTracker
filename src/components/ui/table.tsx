@@ -17,7 +17,10 @@ const TableHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <thead
     ref={ref}
-    className={cn("bg-[var(--surface-elevated)] [&_tr]:border-b [&_tr]:border-[var(--hairline)]", className)}
+    className={cn(
+      "bg-[var(--surface-elevated)] [&_tr]:border-b [&_tr]:border-[var(--hairline)]",
+      className,
+    )}
     {...props}
   />
 ));
@@ -37,7 +40,10 @@ const TableFooter = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <tfoot
     ref={ref}
-    className={cn("border-t bg-[var(--surface-elevated)] font-normal [&>tr]:last:border-b-0", className)}
+    className={cn(
+      "border-t bg-[var(--surface-elevated)] font-normal [&>tr]:last:border-b-0",
+      className,
+    )}
     {...props}
   />
 ));
@@ -64,7 +70,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-10 px-4 text-left align-middle font-mono text-xs uppercase tracking-[0.08em] text-[var(--text-muted)] [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+      "h-10 px-4 text-left align-middle font-mono text-xs text-[var(--text-muted)] [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
       className,
     )}
     {...props}
@@ -92,7 +98,11 @@ const TableNumericCell = React.forwardRef<
   HTMLTableCellElement,
   React.TdHTMLAttributes<HTMLTableCellElement>
 >(({ className, ...props }, ref) => (
-  <TableCell ref={ref} className={cn("text-right font-mono tabular-nums", className)} {...props} />
+  <TableCell
+    ref={ref}
+    className={cn("whitespace-nowrap text-right font-mono tabular-nums", className)}
+    {...props}
+  />
 ));
 TableNumericCell.displayName = "TableNumericCell";
 

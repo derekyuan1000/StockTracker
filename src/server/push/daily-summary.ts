@@ -1,3 +1,4 @@
+import { getFxRate } from "@/server/market/fx";
 import { db } from "@/server/db/client";
 import { pushTokens, holdings, lots, portfolioMeta, quoteCache } from "@/server/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -40,7 +41,7 @@ export async function sendDailySummaries(): Promise<{ sent: number }> {
           .where(and(eq(quoteCache.ticker, h.ticker), eq(quoteCache.kind, "quote")))
           .limit(1);
 
-        const divisor = h.currency === "GBp" ? 100 : 1;
+        const divisor = 1 / (await getFxRate(h.currency)); // native units per pound
         if (cachedQuote?.payload) {
           const q = cachedQuote.payload as Record<string, unknown>;
           const lastPrice = typeof q.lastPrice === "number" ? q.lastPrice : 0;

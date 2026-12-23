@@ -20,7 +20,14 @@ export function Sparkline({
   const color = positive ? "var(--up)" : "var(--down)";
   return (
     <svg width={width} height={height} className="block">
-      <polyline points={points} fill="none" stroke={color} strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+      <polyline
+        points={points}
+        fill="none"
+        stroke={color}
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -30,9 +37,12 @@ export function RangeBar({ low, high, current }: { low: number; high: number; cu
   return (
     <div className="w-28">
       <div className="relative h-1 rounded-full bg-[var(--surface-elevated)]">
-        <div className="absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-text-body" style={{ left: `${pct}%` }} />
+        <div
+          className="absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-text-body"
+          style={{ left: `${pct}%` }}
+        />
       </div>
-      <div className="mt-1 flex justify-between text-[10px] text-text-muted num">
+      <div className="mt-1 flex justify-between text-xs text-text-muted num">
         <span>{low.toFixed(0)}</span>
         <span>{high.toFixed(0)}</span>
       </div>

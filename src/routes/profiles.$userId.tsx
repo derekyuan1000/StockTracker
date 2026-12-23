@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { TradeChip } from "@/components/TradeChip";
 import { useMemo, useState, type ComponentProps, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, ArrowLeft } from "lucide-react";
@@ -6,6 +7,7 @@ import {
   Area,
   Bar,
   BarChart,
+  CartesianGrid,
   Cell,
   ComposedChart,
   Pie,
@@ -17,6 +19,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ACTIVE_DOT, DotBar, DotGridPattern, endDot } from "@/components/Dots";
 import { PublicShell } from "@/components/PublicShell";
 import { useTheme } from "@/components/ThemeProvider";
 import { Button } from "@/components/ui/button";
@@ -39,8 +42,24 @@ import {
   type PeriodReturn,
   type PublicTrade,
 } from "@/fns/public";
+import {
+  CHART_TICK,
+  CHART_TOOLTIP_ITEM,
+  CHART_TOOLTIP_LABEL,
+  CHART_TOOLTIP_STYLE,
+  PALETTE,
+  getSectorColor,
+} from "@/lib/chart-theme";
 import { compute, type Bucket } from "@stocktracker/shared";
-import { dirClass, fmtGBP, fmtGBPSigned, fmtPct } from "@/lib/format";
+import {
+  dirClass,
+  fmtGBP,
+  fmtGBPSigned,
+  fmtPct,
+  fmtDate,
+  fmtPrice,
+  tradeCurrency,
+} from "@/lib/format";
 
 export const Route = createFileRoute("/profiles/$userId")({
   component: ProfilePage,
@@ -55,59 +74,7 @@ const PERF_PERIODS = ["1W", "1M", "6M", "1Y", "3Y"] as const;
 
 // ─── Chart palette ───────────────────────────────────────────────────────────
 
-const SECTOR_COLORS: Record<string, string> = {
-  Fund: "#bdbbff",
-  ETF: "#a78bfa",
-  MUTUALFUND: "#a78bfa",
-  Bond: "#fc4c02",
-  Technology: "#f472b6",
-  Tech: "#f472b6",
-  Banking: "#22d3ee",
-  Defence: "#818cf8",
-  Consumer: "#f87171",
-  Industrial: "#60a5fa",
-  "Financial Services": "#22d3ee",
-  Healthcare: "#4ade80",
-  Energy: "#fb923c",
-  "Real Estate": "#a3e635",
-  Utilities: "#67e8f9",
-  "Communication Services": "#c084fc",
-  "Consumer Discretionary": "#f87171",
-  "Consumer Staples": "#fda4af",
-  Materials: "#86efac",
-  Other: "#94a3b8",
-};
-
-const STOCK_PALETTE = [
-  "#bdbbff",
-  "#60a5fa",
-  "#34d399",
-  "#fc4c02",
-  "#a78bfa",
-  "#fb923c",
-  "#22d3ee",
-  "#4ade80",
-  "#f87171",
-  "#818cf8",
-  "#ef2cc1",
-  "#38bdf8",
-  "#86efac",
-  "#c084fc",
-  "#67e8f9",
-];
-
-const CHART_TICK = { fill: "var(--text-muted)", fontSize: 11, fontFamily: "JetBrains Mono" };
 const CHART_GRID = "var(--hairline)";
-const CHART_TOOLTIP_STYLE: React.CSSProperties = {
-  background: "var(--surface-card)",
-  border: "1px solid var(--hairline)",
-  borderRadius: 4,
-  fontSize: 13,
-  fontFamily: "JetBrains Mono",
-  boxShadow: "none",
-};
-const CHART_TOOLTIP_LABEL: React.CSSProperties = { color: "var(--text-strong)", fontSize: 11 };
-const CHART_TOOLTIP_ITEM: React.CSSProperties = { color: "var(--text-body)" };
 const CHART_UP = "var(--up)";
 const CHART_DOWN = "var(--down)";
 
@@ -126,7 +93,7 @@ function KpiRow({
 }) {
   return (
     <div>
-      <div className="text-[11px] uppercase tracking-wider text-text-muted">{label}</div>
+      <div className="text-[13px] text-text-muted">{label}</div>
       <div
         className={`num mt-1 text-base font-semibold ${tone === undefined ? "text-text-body" : dirClass(tone)}`}
       >
@@ -134,7 +101,7 @@ function KpiRow({
       </div>
       {sub && (
         <div
-          className={`num text-[11px] ${tone === undefined ? "text-text-muted" : dirClass(tone)}`}
+          className={`num text-[13px] ${tone === undefined ? "text-text-muted" : dirClass(tone)}`}
         >
           {sub}
         </div>
@@ -184,7 +151,7 @@ function PeriodReturnTile({
           {unavailable ? "—" : fmtGBPSigned(data.gbp)}
         </div>
         {partial && (
-          <div className="mt-1 font-mono text-[10px] uppercase tracking-[0.08em] text-text-muted">
+          <div className="mt-1 font-mono text-xs text-text-muted">
             {data.covered}/{data.total} holdings
           </div>
         )}
@@ -205,25 +172,11 @@ function Card({
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
       <div className="mb-3">
-        <p className="eyebrow text-text-muted">{title}</p>
-        {subtitle && <p className="mt-1 text-[11px] text-text-muted opacity-70">{subtitle}</p>}
+        <p className="eyebrow">{title}</p>
+        {subtitle && <p className="mt-1 text-[13px] text-text-muted">{subtitle}</p>}
       </div>
       {children}
     </div>
-  );
-}
-
-function BuySellChip({ type }: { type: "buy" | "sell" }) {
-  return (
-    <span
-      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] ${
-        type === "buy"
-          ? "bg-[color-mix(in_srgb,var(--up)_15%,transparent)] text-[var(--up)]"
-          : "bg-[color-mix(in_srgb,var(--down)_15%,transparent)] text-[var(--down)]"
-      }`}
-    >
-      {type}
-    </span>
   );
 }
 
@@ -231,20 +184,20 @@ function TradeRow({ trade }: { trade: PublicTrade }) {
   return (
     <TableRow>
       <TableCell>
-        <BuySellChip type={trade.type} />
+        <TradeChip type={trade.type} />
       </TableCell>
       <TableCell>
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs uppercase tracking-[0.05em] text-text-strong">
-            {trade.ticker}
-          </span>
+          <span className="font-mono text-xs text-text-strong">{trade.ticker}</span>
           <span className="truncate text-sm text-text-muted">{trade.name}</span>
         </div>
       </TableCell>
       <TableNumericCell>{trade.units.toFixed(3)}</TableNumericCell>
-      <TableNumericCell className="text-text-muted">{trade.price.toFixed(2)}p</TableNumericCell>
+      <TableNumericCell className="text-text-muted">
+        {fmtPrice(trade.price, tradeCurrency(trade))}
+      </TableNumericCell>
       <TableNumericCell>£{trade.amountGBP.toFixed(2)}</TableNumericCell>
-      <TableNumericCell className="text-text-muted">{trade.date}</TableNumericCell>
+      <TableNumericCell className="text-text-muted">{fmtDate(trade.date)}</TableNumericCell>
     </TableRow>
   );
 }
@@ -303,7 +256,7 @@ function ProfilePage() {
     return Array.from(groups, ([name, value]) => ({
       name,
       value,
-      color: SECTOR_COLORS[name] ?? "#929aa5",
+      color: getSectorColor(name),
     }));
   }, [p.rows]);
 
@@ -313,7 +266,7 @@ function ProfilePage() {
         ticker: r.ticker.replace(".L", ""),
         name: r.name,
         value: +r.marketValueGBP.toFixed(2),
-        color: STOCK_PALETTE[i % STOCK_PALETTE.length],
+        color: PALETTE[i % PALETTE.length],
       })),
     [p.rows],
   );
@@ -342,8 +295,8 @@ function ProfilePage() {
   }, [p.rows]);
 
   const lastValue = history.at(-1)?.value ?? 0;
-  const costBasis = p.cost + cashGBP;
-  const gainPct = costBasis > 0 ? (lastValue / costBasis - 1) * 100 : 0;
+  // The performance history leaves out cash, so compare it with the cost of the holdings alone.
+  const gainPct = p.cost > 0 ? (lastValue / p.cost - 1) * 100 : 0;
 
   // ── Loading ────────────────────────────────────────────────────────────────
 
@@ -385,22 +338,20 @@ function ProfilePage() {
       >
         <Link
           to="/community"
-          className={`mb-6 inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.08em] transition-colors ${onDark ? "text-white/50 hover:text-white" : "text-text-muted hover:text-text-body"}`}
+          className={`mb-6 inline-flex items-center gap-1.5 font-mono text-xs transition-colors ${onDark ? "text-white/50 hover:text-white" : "text-text-muted hover:text-text-body"}`}
         >
           <ArrowLeft className="size-4" /> Community
         </Link>
         <p className={`eyebrow ${onDark ? "text-white/50" : "text-text-muted"}`}>Portfolio</p>
         <div className="mt-3 flex items-center gap-4">
-          <span className="grid size-14 shrink-0 place-items-center rounded-full bg-[var(--accent-mint)] font-mono text-xl text-[var(--canvas-dark)]">
+          <span className="grid size-14 shrink-0 place-items-center rounded-full bg-[var(--accent-mint)] text-xl font-semibold text-text-strong">
             {profile.displayName.charAt(0).toUpperCase()}
           </span>
           <div>
             <h1 className="text-4xl font-medium leading-[1.05] tracking-[-0.02em] md:text-5xl">
               {profile.displayName}
             </h1>
-            <p
-              className={`mt-1 font-mono text-xs uppercase tracking-[0.08em] ${onDark ? "text-white/50" : "text-text-muted"}`}
-            >
+            <p className={`mt-1 font-mono text-xs ${onDark ? "text-white/50" : "text-text-muted"}`}>
               {holdingsList.length} positions · {profile.stats.tradeCount} trades · Public portfolio
             </p>
           </div>
@@ -413,13 +364,13 @@ function ProfilePage() {
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`rounded-xs px-4 py-1.5 font-mono text-xs uppercase tracking-[0.08em] transition-colors ${
+            className={`rounded-xs px-4 py-1.5 font-mono text-xs transition-colors ${
               tab === t
                 ? "bg-[var(--primary)] text-[var(--on-primary)]"
                 : "text-text-muted hover:text-text-body"
             }`}
           >
-            {t}
+            <span className="capitalize">{t}</span>
           </button>
         ))}
       </div>
@@ -440,7 +391,7 @@ function ProfilePage() {
               )}
               <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-hairline pt-5">
                 <KpiRow label="Market value" value={fmtGBP(p.marketValue)} />
-                <KpiRow label="Cost basis" value={fmtGBP(costBasis)} />
+                <KpiRow label="Cost" value={fmtGBP(p.cost)} />
                 <KpiRow
                   label="Day change"
                   value={fmtGBPSigned(p.dayChangeGBP)}
@@ -448,12 +399,16 @@ function ProfilePage() {
                   tone={p.dayChangeGBP}
                 />
                 <KpiRow
-                  label="Unrealised G/L"
+                  label="Gain on holdings"
                   value={fmtGBPSigned(p.unrealisedGL)}
                   sub={fmtPct(p.unrealisedPct)}
                   tone={p.unrealisedGL}
                 />
-                <KpiRow label="Realised G/L" value={fmtGBPSigned(realisedGL)} tone={realisedGL} />
+                <KpiRow
+                  label="Gain from sales"
+                  value={fmtGBPSigned(realisedGL)}
+                  tone={realisedGL}
+                />
                 <KpiRow label="Positions" value={String(holdingsList.length)} />
               </div>
             </div>
@@ -478,12 +433,12 @@ function ProfilePage() {
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-0.5 rounded-sm bg-[var(--surface-elevated)] p-1 self-end sm:self-auto">
+                <div className="grid grid-cols-4 gap-0.5 rounded-sm sm:grid-cols-8 bg-[var(--surface-elevated)] p-1 self-end sm:self-auto">
                   {RANGES.map((r) => (
                     <button
                       key={r}
                       onClick={() => setRange(r)}
-                      className={`rounded-xs px-2 py-1 font-mono text-xs uppercase tracking-[0.04em] tabular-nums text-center transition-colors ${
+                      className={`rounded-xs px-2 py-1 font-mono text-xs tabular-nums text-center transition-colors ${
                         range === r
                           ? "bg-[var(--primary)] text-[var(--on-primary)]"
                           : "text-text-muted hover:text-text-body"
@@ -510,13 +465,15 @@ function ProfilePage() {
                   </div>
                 )}
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={history} margin={{ top: 10, right: 0, left: 0, bottom: 0 }}>
+                  <ComposedChart data={history} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                     <defs>
+                      <DotGridPattern />
                       <linearGradient id="pubPerfGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#bdbbff" stopOpacity={0.35} />
-                        <stop offset="100%" stopColor="#bdbbff" stopOpacity={0} />
+                        <stop offset="0%" stopColor="var(--text-strong)" stopOpacity={0.08} />
+                        <stop offset="100%" stopColor="var(--text-strong)" stopOpacity={0} />
                       </linearGradient>
                     </defs>
+                    <CartesianGrid stroke="none" fill="url(#dot-grid)" />
                     <XAxis
                       dataKey="ts"
                       type="number"
@@ -552,13 +509,13 @@ function ProfilePage() {
                       labelFormatter={(t) => new Date(t as number).toLocaleString("en-GB")}
                       formatter={(v: number) => [fmtGBP(v), "Portfolio"]}
                     />
-                    {costBasis > 0 && (
+                    {p.cost > 0 && (
                       <ReferenceLine
-                        y={costBasis}
+                        y={p.cost}
                         stroke="var(--down)"
                         strokeDasharray="4 4"
                         label={{
-                          value: `Cost £${(costBasis / 1000).toFixed(1)}k`,
+                          value: `Cost £${(p.cost / 1000).toFixed(1)}k`,
                           fill: "var(--down)",
                           fontSize: 10,
                           position: "insideTopLeft",
@@ -568,7 +525,9 @@ function ProfilePage() {
                     <Area
                       type="monotone"
                       dataKey="value"
-                      stroke="#bdbbff"
+                      activeDot={ACTIVE_DOT}
+                      dot={endDot(history.length)}
+                      stroke="var(--text-strong)"
                       strokeWidth={2}
                       fill="url(#pubPerfGrad)"
                       isAnimationActive={false}
@@ -582,8 +541,7 @@ function ProfilePage() {
           {/* Returns by period */}
           <section className="mt-8 overflow-hidden rounded-sm border border-hairline bg-surface">
             <div className="border-b border-hairline px-6 py-4">
-              <p className="eyebrow text-text-muted">Performance</p>
-              <h2 className="mt-1 text-base font-medium tracking-[-0.01em] text-text-strong">
+              <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">
                 Returns by period
               </h2>
               <p className="mt-1 text-xs text-text-muted">
@@ -609,6 +567,7 @@ function ProfilePage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
+                      rootTabIndex={-1}
                       data={sectorData}
                       dataKey="value"
                       nameKey="name"
@@ -634,10 +593,13 @@ function ProfilePage() {
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+              <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
                 {sectorData.map((s) => (
                   <li key={s.name} className="flex items-center gap-2 truncate">
-                    <span className="size-2 rounded-sm shrink-0" style={{ background: s.color }} />
+                    <span
+                      className="size-2 rounded-full shrink-0"
+                      style={{ background: s.color }}
+                    />
                     <span className="truncate text-text-muted">{s.name}</span>
                     <span className="num ml-auto text-text-body">
                       {p.marketValue > 0 ? ((s.value / p.marketValue) * 100).toFixed(1) : "0.0"}%
@@ -652,6 +614,7 @@ function ProfilePage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
+                      rootTabIndex={-1}
                       data={stockData}
                       dataKey="value"
                       nameKey="ticker"
@@ -677,10 +640,13 @@ function ProfilePage() {
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+              <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
                 {stockData.map((s) => (
                   <li key={s.ticker} className="flex items-center gap-2 truncate">
-                    <span className="size-2 shrink-0 rounded-sm" style={{ background: s.color }} />
+                    <span
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ background: s.color }}
+                    />
                     <span className="truncate text-text-muted">{s.name}</span>
                     <span className="num ml-auto text-text-body">
                       {p.marketValue > 0 ? ((s.value / p.marketValue) * 100).toFixed(1) : "0.0"}%
@@ -696,7 +662,7 @@ function ProfilePage() {
                   <BarChart
                     data={moversData}
                     layout="vertical"
-                    margin={{ top: 4, right: 12, left: 12, bottom: 0 }}
+                    margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
                   >
                     <XAxis type="number" hide />
                     <YAxis
@@ -715,7 +681,7 @@ function ProfilePage() {
                       cursor={{ fill: "rgba(0,0,0,0.04)" }}
                     />
                     <ReferenceLine x={0} stroke={CHART_GRID} />
-                    <Bar dataKey="pct">
+                    <Bar dataKey="pct" shape={DotBar}>
                       {moversData.map((m) => (
                         <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
                       ))}
@@ -731,7 +697,7 @@ function ProfilePage() {
                   <BarChart
                     data={ytdMoversData}
                     layout="vertical"
-                    margin={{ top: 4, right: 12, left: 12, bottom: 0 }}
+                    margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
                   >
                     <XAxis type="number" hide />
                     <YAxis
@@ -750,7 +716,7 @@ function ProfilePage() {
                       cursor={{ fill: "rgba(0,0,0,0.04)" }}
                     />
                     <ReferenceLine x={0} stroke={CHART_GRID} />
-                    <Bar dataKey="pct">
+                    <Bar dataKey="pct" shape={DotBar}>
                       {ytdMoversData.map((m) => (
                         <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
                       ))}
@@ -767,10 +733,7 @@ function ProfilePage() {
       {tab === "holdings" && (
         <section className="mt-6 rounded-sm border border-hairline bg-surface">
           <div className="border-b border-hairline px-6 py-4">
-            <p className="eyebrow text-text-muted">Holdings</p>
-            <h2 className="mt-1 text-base font-medium tracking-[-0.01em] text-text-strong">
-              Positions
-            </h2>
+            <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">Positions</h2>
           </div>
           <div className="overflow-x-auto">
             <Table className="min-w-[720px]">
@@ -783,7 +746,7 @@ function ProfilePage() {
                     Units
                   </TableHead>
                   <TableHead className="text-right" rowSpan={2}>
-                    Price (p)
+                    Price
                   </TableHead>
                   <TableHead className="text-right" rowSpan={2}>
                     Value (£)
@@ -813,13 +776,13 @@ function ProfilePage() {
                     <TableRow
                       className={
                         g.bucket === "Fund"
-                          ? "bg-[var(--brand-periwinkle)]/[0.08] hover:bg-[var(--brand-periwinkle)]/[0.08]"
+                          ? "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                           : "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                       }
                     >
                       <TableCell
                         colSpan={7}
-                        className={`px-6 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
+                        className={`px-6 py-2 font-mono text-[13px] font-semibold ${
                           g.bucket === "Fund"
                             ? "text-[var(--brand-periwinkle)]"
                             : "text-[var(--text-muted)]"
@@ -829,14 +792,13 @@ function ProfilePage() {
                       </TableCell>
                     </TableRow>
                     {g.rows.map((r) => {
-                      const pricePence = r.currency === "GBp" ? r.lastPrice : r.lastPrice * 100;
                       return (
                         <TableRow key={r.ticker}>
                           <TableCell className="pl-6">
                             <div className="font-medium leading-tight text-text-strong">
                               {r.name}
                             </div>
-                            <span className="font-mono text-[11px] uppercase text-text-muted">
+                            <span className="font-mono text-[13px] text-text-muted">
                               {r.ticker}
                             </span>
                           </TableCell>
@@ -847,10 +809,7 @@ function ProfilePage() {
                             }).format(r.units)}
                           </TableNumericCell>
                           <TableNumericCell className="text-text-body">
-                            {new Intl.NumberFormat("en-GB", {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            }).format(pricePence)}
+                            {r.lastPrice > 0 ? fmtPrice(r.lastPrice, r.currency) : "—"}
                           </TableNumericCell>
                           <TableNumericCell className="text-text-body">
                             {fmtGBP(r.marketValueGBP)}
@@ -874,8 +833,8 @@ function ProfilePage() {
               </TableBody>
               {grouped.length > 0 && (
                 <TableFooter>
-                  <TableRow className="border-t-2 border-[var(--brand-periwinkle)]/40">
-                    <TableCell className="pl-6 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-periwinkle)]">
+                  <TableRow className="border-t-2 border-hairline">
+                    <TableCell className="pl-6 font-mono text-[13px] font-semibold text-[var(--brand-periwinkle)]">
                       Total
                     </TableCell>
                     <TableCell />
@@ -907,8 +866,7 @@ function ProfilePage() {
         <section className="mt-6">
           <div className="rounded-sm border border-hairline bg-surface">
             <div className="border-b border-hairline px-6 py-4">
-              <p className="eyebrow text-text-muted">Activity</p>
-              <h2 className="mt-1 text-base font-medium tracking-[-0.01em] text-text-strong">
+              <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">
                 Trade history
               </h2>
             </div>

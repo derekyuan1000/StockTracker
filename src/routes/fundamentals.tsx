@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Button } from "@/components/ui/button";
 import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
 import { StockChart } from "@/components/StockChart";
@@ -33,12 +34,20 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  CHART_TOOLTIP_ITEM,
+  CHART_TOOLTIP_LABEL,
+  CHART_TOOLTIP_STYLE,
+  PALETTE,
+} from "@/lib/chart-theme";
+import {
   dirClass,
   fmtCompact,
   fmtGBP,
   fmtGBPSigned,
   fmtMarketTime,
   fmtNum,
+  fmtPrice,
+  priceUnit,
   fmtPct,
   fmtWordNum,
 } from "@/lib/format";
@@ -165,23 +174,17 @@ function FundamentalsPage() {
     return (
       <AppShell>
         <div className="mb-8">
-          <p className="eyebrow text-text-muted">Stock</p>
-          <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">
-            Fundamentals
-          </h1>
+          <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Fundamentals</h1>
           <p className="mt-2 max-w-xl text-[15px] text-text-muted">
-            No holdings to display. Add holdings to get started.
+            Add a holding and you&rsquo;ll see its price, earnings, dividends and news here.
           </p>
+          <Button className="mt-6" asChild>
+            <Link to="/holdings">Go to Holdings</Link>
+          </Button>
         </div>
       </AppShell>
     );
   }
-
-  const d = h.currency === "GBp" ? 100 : 1;
-  const yearLowGBP = h.yearLow / d;
-  const yearHighGBP = h.yearHigh / d;
-  const dayLowGBP = h.dayLow / d;
-  const dayHighGBP = h.dayHigh / d;
 
   const pct = (v?: number) => (v != null ? `${(v * 100).toFixed(1)}%` : undefined);
   const x1 = (v?: number) => (v != null ? v.toFixed(1) : undefined);
@@ -191,12 +194,9 @@ function FundamentalsPage() {
     <AppShell>
       {/* ── Page header ── */}
       <div className="mb-8">
-        <p className="eyebrow text-text-muted">Stock</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">
-          Fundamentals
-        </h1>
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Fundamentals</h1>
         <p className="mt-2 max-w-xl text-[15px] text-text-muted">
-          Per-holding deep dive — chart, valuation, growth, financial health and analyst view.
+          Price, valuation, growth and analyst views for each thing you own.
         </p>
       </div>
 
@@ -205,11 +205,11 @@ function FundamentalsPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="rounded border border-hairline bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[11px] font-medium tracking-widest text-text-strong">
+              <span className="rounded border border-hairline bg-[var(--surface-elevated)] px-2 py-0.5 font-mono text-[13px] font-medium text-text-strong">
                 {current}
               </span>
               {h.sector && h.sector.length > 0 && (
-                <span className="rounded-full border border-hairline bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[10px] text-text-muted">
+                <span className="rounded-full border border-hairline bg-[var(--surface-elevated)] px-2.5 py-0.5 text-xs text-text-muted">
                   {h.sector}
                 </span>
               )}
@@ -217,9 +217,8 @@ function FundamentalsPage() {
             <h2 className="text-xl font-medium tracking-[-0.02em] text-text-strong">{h.name}</h2>
             <div className="mt-2 flex flex-wrap items-baseline gap-3">
               <span className="num text-4xl font-medium tracking-tight text-text-strong">
-                {fmtNum(h.lastPrice, h.currency === "GBp" ? 0 : 2)}
+                {h.lastPrice > 0 ? fmtPrice(h.lastPrice, h.currency) : "No price"}
               </span>
-              <span className="text-sm text-text-muted">{h.currency}</span>
               {h.prevClose > 0 && (
                 <span
                   className={`num text-base font-semibold ${dirClass(h.lastPrice - h.prevClose)}`}
@@ -240,7 +239,7 @@ function FundamentalsPage() {
               <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
             </button>
             <Select value={current} onValueChange={setCurrent}>
-              <SelectTrigger className="num w-72 border-2 border-[var(--info)] bg-[var(--surface-elevated)] text-sm font-semibold text-text-strong focus:ring-[var(--info)]/30">
+              <SelectTrigger className="num w-72 border border-hairline bg-[var(--surface-elevated)] text-sm font-semibold text-text-strong focus:ring-[var(--info)]/30">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="border-hairline bg-[var(--surface-elevated)] text-text-strong">
@@ -269,7 +268,7 @@ function FundamentalsPage() {
       {/* ── Chart + valuation sidebar ── */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="self-start rounded-sm border border-hairline bg-surface p-5">
-          <h2 className="eyebrow mb-4 text-text-muted">Price history</h2>
+          <h2 className="eyebrow mb-4">Price history</h2>
           <StockChart
             ticker={current}
             avgBuyP={h.avgBuyP}
@@ -279,11 +278,11 @@ function FundamentalsPage() {
             defaultRange="6M"
             height={340}
           />
-          {yearLowGBP > 0 && yearHighGBP > 0 && (
+          {h.yearLow > 0 && h.yearHigh > 0 && (
             <YearRangeBar
-              low={yearLowGBP}
-              high={yearHighGBP}
-              current={h.lastPrice / d}
+              low={h.yearLow}
+              high={h.yearHigh}
+              current={h.lastPrice}
               currency={h.currency}
             />
           )}
@@ -308,21 +307,21 @@ function FundamentalsPage() {
       {/* ── Trading data ── */}
       <section className="mt-6">
         <div className="rounded-sm border border-hairline bg-surface p-5">
-          <h3 className="eyebrow mb-4 text-text-muted">Trading data</h3>
+          <h3 className="eyebrow mb-4">Trading data</h3>
           <dl className="grid grid-cols-2 gap-x-8 gap-y-4 text-xs sm:grid-cols-3 lg:grid-cols-6">
             <TradingStat
               label="Day range"
               v={
-                dayLowGBP > 0 && dayHighGBP > 0
-                  ? `${fmtNum(dayLowGBP, 2)} - ${fmtNum(dayHighGBP, 2)}`
+                h.dayLow > 0 && h.dayHigh > 0
+                  ? `${fmtPrice(h.dayLow, h.currency)} to ${fmtPrice(h.dayHigh, h.currency)}`
                   : undefined
               }
             />
             <TradingStat
               label="52W range"
               v={
-                yearLowGBP > 0 && yearHighGBP > 0
-                  ? `${fmtNum(yearLowGBP, 2)} - ${fmtNum(yearHighGBP, 2)}`
+                h.yearLow > 0 && h.yearHigh > 0
+                  ? `${fmtPrice(h.yearLow, h.currency)} to ${fmtPrice(h.yearHigh, h.currency)}`
                   : undefined
               }
             />
@@ -333,7 +332,7 @@ function FundamentalsPage() {
             />
             <TradingStat
               label="Avg buy price"
-              v={h.avgBuyP > 0 ? fmtNum(h.avgBuyP / d, 2) : undefined}
+              v={h.avgBuyP > 0 ? fmtPrice(h.avgBuyP, h.currency) : undefined}
             />
             <TradingStat
               label="Hold period"
@@ -377,7 +376,7 @@ function FundamentalsPage() {
         {technicals ? (
           <TechnicalSignalsCard
             technicals={technicals}
-            lastPrice={h.lastPrice / d}
+            lastPrice={h.lastPrice}
             currency={h.currency}
           />
         ) : (
@@ -391,7 +390,7 @@ function FundamentalsPage() {
       {/* ── News ── */}
       <section className="mt-6">
         <div className="rounded-sm border border-hairline bg-surface p-5">
-          <h3 className="eyebrow mb-4 text-text-muted">Latest news</h3>
+          <h3 className="eyebrow mb-4">Latest news</h3>
           {news.length > 0 ? (
             <ul className="divide-y divide-hairline">
               {news.map((n, i) => (
@@ -400,7 +399,7 @@ function FundamentalsPage() {
                     <p className="text-sm leading-snug text-text-body transition-colors group-hover:text-[var(--primary)]">
                       {n.title}
                     </p>
-                    <div className="num mt-1.5 flex items-center gap-2 text-[10px] text-text-muted">
+                    <div className="num mt-1.5 flex items-center gap-2 text-xs text-text-muted">
                       <span className="rounded border border-hairline bg-[var(--surface-elevated)] px-1.5 py-0.5 font-medium">
                         {n.source}
                       </span>
@@ -419,12 +418,18 @@ function FundamentalsPage() {
   );
 }
 
+// Company figures come in pounds even when the share price is in pence.
+const companyCurrency = (currency: string) => priceUnit(currency === "GBp" ? "GBP" : currency);
+
 // ── Key stats card ─────────────────────────────────────────────────────────────
 
 function KeyStatsCard({ h }: { h: import("@stocktracker/shared").Holding }) {
   return (
     <div className="grid grid-cols-2 gap-x-4 gap-y-4">
-      <KeyStatItem label="Market cap" value={h.mktCap ? `£${fmtCompact(h.mktCap)}` : null} />
+      <KeyStatItem
+        label="Market cap"
+        value={h.mktCap ? `${companyCurrency(h.currency)}${fmtCompact(h.mktCap)}` : null}
+      />
       <KeyStatItem label="P/E (TTM)" value={h.pe ? `${h.pe.toFixed(1)}x` : null} />
       <KeyStatItem
         label="Div yield"
@@ -453,7 +458,7 @@ function KeyStatItem({
 }) {
   return (
     <div>
-      <div className="mb-1 text-[11px] text-text-muted">{label}</div>
+      <div className="mb-1 text-[13px] text-text-muted">{label}</div>
       {value != null ? (
         <div
           className={`num text-sm font-semibold ${tone != null ? dirClass(tone) : "text-text-strong"}`}
@@ -483,7 +488,7 @@ function PositionSummaryCard({
         className={`absolute bottom-0 left-0 top-0 w-[3px] ${isGain ? "bg-[var(--up)]" : "bg-[var(--down)]"}`}
       />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 pl-3">
-        <h3 className="eyebrow text-text-muted">Your position</h3>
+        <h3 className="eyebrow">Your position</h3>
         <div className="flex items-baseline gap-2">
           <span className={`num text-base font-medium ${dirClass(row.unrealisedGL)}`}>
             {fmtGBPSigned(row.unrealisedGL)}
@@ -521,7 +526,7 @@ function ValuationCard({
 }) {
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-3 text-text-muted">Valuation</h3>
+      <h3 className="eyebrow mb-3">Valuation</h3>
       <dl className="divide-y divide-hairline">
         <MetricRow label="P/E (TTM)" v={x1(h.pe)} />
         <MetricRow label="Forward P/E" v={x1(h.forwardPe)} />
@@ -532,11 +537,21 @@ function ValuationCard({
           label="Div yield"
           v={h.divYield ? `${(h.divYield * 100).toFixed(1)}%` : undefined}
         />
-        <MetricRow label="Mkt cap" v={h.mktCap ? `£${fmtCompact(h.mktCap)}` : undefined} />
-        <MetricRow label="EPS (TTM)" v={h.eps != null ? `£${h.eps.toFixed(2)}` : undefined} />
+        <MetricRow
+          label="Mkt cap"
+          v={h.mktCap ? `${companyCurrency(h.currency)}${fmtCompact(h.mktCap)}` : undefined}
+        />
+        <MetricRow
+          label="EPS (TTM)"
+          v={h.eps != null ? `${companyCurrency(h.currency)}${h.eps.toFixed(2)}` : undefined}
+        />
         <MetricRow
           label="Fwd EPS"
-          v={h.forwardEps != null ? `£${h.forwardEps.toFixed(2)}` : undefined}
+          v={
+            h.forwardEps != null
+              ? `${companyCurrency(h.currency)}${h.forwardEps.toFixed(2)}`
+              : undefined
+          }
         />
         {h.sector && h.sector.length > 0 && <MetricRow label="Sector" v={h.sector} />}
       </dl>
@@ -560,7 +575,7 @@ function MetricRow({ label, v, tone }: { label: string; v?: string; tone?: numbe
 function SectionEmpty({ title, message }: { title: string; message: string }) {
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-3 text-text-muted">{title}</h3>
+      <h3 className="eyebrow mb-3">{title}</h3>
       <p className="text-xs text-text-muted">{message}</p>
     </div>
   );
@@ -583,7 +598,7 @@ function AnalystConsensusCard({
   }
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-3 text-text-muted">Analyst consensus</h3>
+      <h3 className="eyebrow mb-3">Analyst consensus</h3>
       <AnalystBar buy={h.analyst.buy} hold={h.analyst.hold} sell={h.analyst.sell} />
       {h.targetP > 0 && (
         <div className="mt-4 border-t border-hairline pt-4">
@@ -594,22 +609,26 @@ function AnalystConsensusCard({
             </span>
           </div>
           <div className="num mb-3 text-2xl font-medium text-text-strong">
-            {fmtNum(h.targetP, 0)}
+            {fmtPrice(h.targetP, h.currency, 0)}
           </div>
           <div className="grid grid-cols-3 gap-2 text-center">
             <div>
-              <div className="num text-sm text-text-body">{fmtNum(h.analyst.targetLow, 0)}</div>
-              <div className="mt-0.5 text-[10px] text-text-muted">Low</div>
+              <div className="num text-sm text-text-body">
+                {fmtPrice(h.analyst.targetLow, h.currency, 0)}
+              </div>
+              <div className="mt-0.5 text-xs text-text-muted">Low</div>
             </div>
             <div>
               <div className="num text-sm font-semibold text-text-strong">
-                {fmtNum(h.targetP, 0)}
+                {fmtPrice(h.targetP, h.currency, 0)}
               </div>
-              <div className="mt-0.5 text-[10px] text-text-muted">Avg</div>
+              <div className="mt-0.5 text-xs text-text-muted">Avg</div>
             </div>
             <div>
-              <div className="num text-sm text-text-body">{fmtNum(h.analyst.targetHigh, 0)}</div>
-              <div className="mt-0.5 text-[10px] text-text-muted">High</div>
+              <div className="num text-sm text-text-body">
+                {fmtPrice(h.analyst.targetHigh, h.currency, 0)}
+              </div>
+              <div className="mt-0.5 text-xs text-text-muted">High</div>
             </div>
           </div>
         </div>
@@ -629,7 +648,7 @@ function ProfitabilityCard({
 }) {
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-4 text-text-muted">Profitability</h3>
+      <h3 className="eyebrow mb-4">Profitability</h3>
       <div className="space-y-3">
         <MarginMetric label="Gross margin" raw={h.grossMargin} v={pct(h.grossMargin)} />
         <MarginMetric label="Operating margin" raw={h.operatingMargin} v={pct(h.operatingMargin)} />
@@ -683,7 +702,7 @@ function GrowthCard({
 }) {
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-4 text-text-muted">Growth</h3>
+      <h3 className="eyebrow mb-4">Growth</h3>
       <div className="space-y-5">
         <GrowthStat label="Revenue growth (YoY)" v={pct(h.revenueGrowth)} tone={h.revenueGrowth} />
         <GrowthStat label="Earnings growth" v={pct(h.earningsGrowth)} tone={h.earningsGrowth} />
@@ -700,7 +719,7 @@ function GrowthCard({
 function GrowthStat({ label, v, tone }: { label: string; v?: string; tone?: number }) {
   return (
     <div className="border-b border-hairline pb-5 last:border-b-0 last:pb-0">
-      <div className="mb-1 text-[11px] text-text-muted">{label}</div>
+      <div className="mb-1 text-[13px] text-text-muted">{label}</div>
       <div
         className={`num text-2xl font-medium ${tone != null ? dirClass(tone) : "text-text-body"}`}
       >
@@ -723,7 +742,7 @@ function FinancialHealthCard({
 }) {
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-3 text-text-muted">Financial health</h3>
+      <h3 className="eyebrow mb-3">Financial health</h3>
       <dl className="divide-y divide-hairline">
         <MetricRow label="Net debt/EBITDA" v={x1(h.netDebtEbitda)} />
         <MetricRow
@@ -754,10 +773,10 @@ function YearRangeBar({
   const digits = currency === "GBp" ? 0 : 2;
   return (
     <div className="mt-5 border-t border-hairline pt-4">
-      <div className="mb-2 flex items-center justify-between text-[11px] text-text-muted">
+      <div className="mb-2 flex items-center justify-between text-[13px] text-text-muted">
         <span>52-week range</span>
         <span className="num font-medium text-text-body">
-          {fmtNum(current, digits)} {currency}
+          {fmtPrice(current, currency, digits)}
         </span>
       </div>
       <div className="relative h-2 w-full overflow-hidden rounded-full border border-hairline bg-[var(--surface-elevated)]">
@@ -770,7 +789,7 @@ function YearRangeBar({
           style={{ left: `calc(${pct}% - 2px)` }}
         />
       </div>
-      <div className="num mt-1.5 flex justify-between text-[10px] text-text-muted">
+      <div className="num mt-1.5 flex justify-between text-xs text-text-muted">
         <span>{fmtNum(low, digits)}</span>
         <span>{fmtNum(high, digits)}</span>
       </div>
@@ -804,7 +823,7 @@ function EarningsCalendarCard({
 
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-4 text-text-muted">Earnings calendar</h3>
+      <h3 className="eyebrow mb-4">Earnings calendar</h3>
       <div className="mb-4">
         <div className="num text-base font-semibold text-text-strong">{dateLabel}</div>
         <div className="mt-0.5 text-xs text-text-muted">
@@ -817,7 +836,7 @@ function EarningsCalendarCard({
       </div>
       {quarters.length > 0 && (
         <div>
-          <div className="mb-2 grid grid-cols-3 text-[10px] uppercase tracking-wider text-text-muted">
+          <div className="mb-2 grid grid-cols-3 text-xs text-text-muted">
             <span>Quarter</span>
             <span className="text-right">EPS est.</span>
             <span className="text-right">EPS actual</span>
@@ -861,8 +880,8 @@ function RevenueEpsChart({
 
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-1 text-text-muted">Quarterly financials</h3>
-      <p className="mb-4 text-[11px] text-text-muted">Revenue</p>
+      <h3 className="eyebrow mb-1">Quarterly financials</h3>
+      <p className="mb-4 text-[13px] text-text-muted">Revenue</p>
       <ResponsiveContainer width="100%" height={180}>
         <BarChart data={data} margin={{ top: 4, right: 4, left: -20, bottom: 0 }} barGap={2}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--hairline)" vertical={false} />
@@ -879,20 +898,14 @@ function RevenueEpsChart({
             tickLine={false}
           />
           <Tooltip
-            contentStyle={{
-              background: "var(--canvas-dark)",
-              border: "1px solid var(--hairline)",
-              borderRadius: 4,
-              fontSize: 12,
-              fontFamily: "var(--font-mono)",
-            }}
-            labelStyle={{ color: "var(--accent-mint)", fontSize: 11 }}
-            itemStyle={{ color: "var(--on-dark)" }}
+            contentStyle={CHART_TOOLTIP_STYLE}
+            labelStyle={CHART_TOOLTIP_LABEL}
+            itemStyle={CHART_TOOLTIP_ITEM}
             formatter={(v: number) => [fmtWordNum(v), "Revenue"]}
           />
           <Bar dataKey="revenue" name="Revenue" radius={[3, 3, 0, 0]}>
             {data.map((_, i) => (
-              <Cell key={i} fill="var(--brand-periwinkle)" opacity={0.7} />
+              <Cell key={i} fill={PALETTE[1]} />
             ))}
           </Bar>
         </BarChart>
@@ -906,7 +919,7 @@ function RevenueEpsChart({
 function DividendCard({ h }: { h: import("@stocktracker/shared").Holding }) {
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-4 text-text-muted">Dividend details</h3>
+      <h3 className="eyebrow mb-4">Dividend details</h3>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
         <DivStat
           label="Annual yield"
@@ -914,7 +927,7 @@ function DividendCard({ h }: { h: import("@stocktracker/shared").Holding }) {
         />
         <DivStat
           label="Annual rate"
-          v={h.divRateAnnual != null ? fmtGBP(h.divRateAnnual) : undefined}
+          v={h.divRateAnnual != null ? fmtPrice(h.divRateAnnual, h.currency) : undefined}
         />
         <DivStat
           label="Payout ratio"
@@ -934,7 +947,7 @@ function DividendCard({ h }: { h: import("@stocktracker/shared").Holding }) {
 function DivStat({ label, v }: { label: string; v?: string }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <dt className="text-[11px] text-text-muted">{label}</dt>
+      <dt className="text-[13px] text-text-muted">{label}</dt>
       <dd className="num text-xs font-medium text-text-body">{v ?? "—"}</dd>
     </div>
   );
@@ -967,7 +980,7 @@ function TechnicalSignalsCard({
 
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
-      <h3 className="eyebrow mb-4 text-text-muted">Technical signals</h3>
+      <h3 className="eyebrow mb-4">Technical signals</h3>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <SignalTile
           label="RSI (14)"
@@ -979,7 +992,7 @@ function TechnicalSignalsCard({
         {t.sma50 != null && (
           <SignalTile
             label="SMA 50"
-            value={fmtNum(t.sma50, digits)}
+            value={fmtPrice(t.sma50, currency, digits)}
             sub={t.vsS50 != null ? `${fmtPct(t.vsS50, 1)} vs price` : undefined}
             valueClass={t.vsS50 != null ? dirClass(t.vsS50) : undefined}
           />
@@ -987,7 +1000,7 @@ function TechnicalSignalsCard({
         {t.sma200 != null && (
           <SignalTile
             label="SMA 200"
-            value={fmtNum(t.sma200, digits)}
+            value={fmtPrice(t.sma200, currency, digits)}
             sub={t.vsS200 != null ? `${fmtPct(t.vsS200, 1)} vs price` : undefined}
             valueClass={t.vsS200 != null ? dirClass(t.vsS200) : undefined}
           />
@@ -1000,7 +1013,7 @@ function TechnicalSignalsCard({
             valueClass={t.goldenCross ? "text-[var(--up)]" : "text-[var(--down)]"}
           />
         )}
-        <SignalTile label="Last price" value={fmtNum(lastPrice, digits)} sub={currency} />
+        <SignalTile label="Last price" value={fmtPrice(lastPrice, currency, digits)} />
       </div>
     </div>
   );
@@ -1021,9 +1034,9 @@ function SignalTile({
 }) {
   return (
     <div className="rounded-lg border border-hairline bg-[var(--surface-elevated)] p-3">
-      <div className="mb-2 text-[10px] text-text-muted">{label}</div>
+      <div className="mb-2 text-xs text-text-muted">{label}</div>
       <div className={`num text-lg font-medium ${valueClass ?? "text-text-body"}`}>{value}</div>
-      {sub && <div className="mt-1 text-[10px] text-text-muted">{sub}</div>}
+      {sub && <div className="mt-1 text-xs text-text-muted">{sub}</div>}
       {rsi !== undefined && (
         <div
           className="relative mt-2 h-[3px] overflow-hidden rounded-full"
@@ -1070,7 +1083,7 @@ function AnalystBar({ buy, hold, sell }: { buy: number; hold: number; sell: numb
           style={{ width: `${(sell / total) * 100}%`, background: "var(--down)", opacity: 0.8 }}
         />
       </div>
-      <div className="num mt-2 flex justify-between text-[11px]">
+      <div className="num mt-2 flex justify-between text-[13px]">
         <span className="text-[var(--up)]">Buy {buy}</span>
         <span className="text-text-muted">Hold {hold}</span>
         <span className="text-[var(--down)]">Sell {sell}</span>
@@ -1084,7 +1097,7 @@ function AnalystBar({ buy, hold, sell }: { buy: number; hold: number; sell: numb
 function TradingStat({ label, v, tone }: { label: string; v?: string; tone?: number }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <dt className="text-[11px] text-text-muted">{label}</dt>
+      <dt className="text-[13px] text-text-muted">{label}</dt>
       <dd
         className={`num text-xs font-medium ${tone !== undefined ? dirClass(tone) : "text-text-body"}`}
       >

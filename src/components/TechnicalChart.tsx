@@ -57,8 +57,8 @@ const CANDLE_PX = 20; // pixels per bar
 // ─── Indicators ───────────────────────────────────────────────────────────────
 const SMA_PERIODS = [20, 50, 200];
 const EMA_PERIODS = [20, 50];
-const SMA_COLORS: Record<number, string> = { 20: "#fc4c02", 50: "#ef2cc1", 200: "#bdbbff" };
-const EMA_COLORS: Record<number, string> = { 20: "#fb923c", 50: "#c084fc" };
+const SMA_COLORS: Record<number, string> = { 20: "#c98f5a", 50: "#a9727d", 200: "#7fa3b5" };
+const EMA_COLORS: Record<number, string> = { 20: "#cdb380", 50: "#7b6a86" };
 
 interface Indicators {
   volume: boolean;
@@ -94,13 +94,13 @@ interface BarShapeProps {
   payload?: CandlePayload;
 }
 
-const TICK_STYLE = { fill: "var(--text-muted)", fontSize: 11, fontFamily: "JetBrains Mono" };
+const TICK_STYLE = { fill: "var(--text-muted)", fontSize: 11, fontFamily: "Hanken Grotesk" };
 const TOOLTIP_STYLE: React.CSSProperties = {
   background: "var(--surface-card)",
   border: "1px solid var(--hairline)",
   borderRadius: 4,
   fontSize: 12,
-  fontFamily: "JetBrains Mono",
+  fontFamily: "Hanken Grotesk",
   boxShadow: "none",
   padding: "8px 12px",
 };
@@ -213,7 +213,7 @@ function CheckItem({
           </svg>
         )}
       </span>
-      <span className="eyebrow text-[10px] text-text-body">{label}</span>
+      <span className="eyebrow text-xs text-text-body">{label}</span>
     </button>
   );
 }
@@ -233,7 +233,7 @@ function ToggleRow({
       onClick={onToggle}
       className="flex w-full items-center justify-between px-3 py-1.5 transition-colors hover:bg-canvas/60"
     >
-      <span className="eyebrow text-[10px] text-text-body">{label}</span>
+      <span className="eyebrow text-xs text-text-body">{label}</span>
       <span
         className={`flex h-4 w-7 items-center rounded-full transition-colors ${
           checked ? "bg-[var(--primary)]" : "bg-[var(--hairline)]"
@@ -330,8 +330,12 @@ export function TechnicalChart({
   useEffect(() => {
     if (!scrollEl) return;
     const onWheel = (e: WheelEvent) => {
+      // At either end, let the page scroll instead of trapping the wheel.
+      const by = e.deltaY + e.deltaX;
+      const end = scrollEl.scrollWidth - scrollEl.clientWidth;
+      if (by > 0 ? scrollEl.scrollLeft >= end - 1 : scrollEl.scrollLeft <= 0) return;
       e.preventDefault();
-      scrollEl.scrollLeft += e.deltaY + e.deltaX;
+      scrollEl.scrollLeft += by;
     };
     scrollEl.addEventListener("wheel", onWheel, { passive: false });
     return () => scrollEl.removeEventListener("wheel", onWheel);
@@ -370,9 +374,41 @@ export function TechnicalChart({
     };
   }, [scrollEl]);
 
-  const dp = currency === "GBP" ? 2 : 0;
-  const priceMin = rows.length ? Math.min(...rows.map((r) => r.low)) * 0.999 : 0;
-  const priceMax = rows.length ? Math.max(...rows.map((r) => r.high)) * 1.001 : 1;
+  const dp = currency === "GBp" ? 0 : 2;
+  // Fit the price axis to the candles on screen, not the whole history.
+  const [view, setView] = useState<[number, number]>([0, 1]);
+  useEffect(() => {
+    if (!scrollEl) return;
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const { scrollLeft, clientWidth, scrollWidth } = scrollEl;
+      setView([scrollLeft / scrollWidth, (scrollLeft + clientWidth) / scrollWidth]);
+    };
+    const queue = () => {
+      frame ||= requestAnimationFrame(read);
+    };
+    queue();
+    scrollEl.addEventListener("scroll", queue, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      scrollEl.removeEventListener("scroll", queue);
+    };
+  }, [scrollEl, rows, containerWidth]);
+  const [priceMin, priceMax] = useMemo(() => {
+    if (!rows.length) return [0, 1];
+    const first = rows[0].ts;
+    const span = rows[rows.length - 1].ts - first || 1;
+    const seen = rows.filter((r) => {
+      const at = (r.ts - first) / span;
+      return at >= view[0] - 0.01 && at <= view[1] + 0.01;
+    });
+    const use = seen.length ? seen : rows;
+    const low = Math.min(...use.map((r) => r.low));
+    const high = Math.max(...use.map((r) => r.high));
+    const pad = (high - low) * 0.06 || high * 0.001;
+    return [low - pad, high + pad];
+  }, [rows, view]);
 
   function toggleIndicator(key: keyof Indicators) {
     setIndicators((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -420,10 +456,8 @@ export function TechnicalChart({
       const isUp = row.close >= row.open;
       return (
         <div style={TOOLTIP_STYLE}>
-          <p className="mb-1.5 text-[10px] text-text-muted">
-            {formatLabel(Number(label), interval)}
-          </p>
-          <table className="text-[11px]">
+          <p className="mb-1.5 text-xs text-text-muted">{formatLabel(Number(label), interval)}</p>
+          <table className="text-[13px]">
             <tbody>
               {(
                 [
@@ -476,7 +510,7 @@ export function TechnicalChart({
               <button
                 key={iv}
                 onClick={() => setInterval(iv)}
-                className={`num rounded px-2 py-1 text-[11px] font-medium tracking-wide transition-colors ${
+                className={`num rounded px-2 py-1 text-[13px] font-medium transition-colors ${
                   interval === iv
                     ? "bg-canvas text-[var(--primary)]"
                     : "text-text-muted hover:bg-canvas/60 hover:text-text-body"
@@ -493,7 +527,7 @@ export function TechnicalChart({
             <div className="relative" ref={indicatorDropdown.ref}>
               <button
                 onClick={() => indicatorDropdown.setOpen((o) => !o)}
-                className={`num flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`num flex items-center gap-1 rounded px-2.5 py-1 text-[13px] font-medium transition-colors ${
                   activeIndicatorCount > 0
                     ? "bg-[var(--primary)]/10 text-[var(--primary)] ring-1 ring-[var(--primary)]/30"
                     : "text-text-muted hover:bg-canvas/60 hover:text-text-body"
@@ -537,6 +571,7 @@ export function TechnicalChart({
             <div className="relative" ref={settingsDropdown.ref}>
               <button
                 onClick={() => settingsDropdown.setOpen((o) => !o)}
+                aria-label="Chart settings"
                 title="Chart settings"
                 className="rounded p-1 text-text-muted transition-colors hover:bg-canvas/60 hover:text-text-body"
               >
@@ -544,7 +579,7 @@ export function TechnicalChart({
               </button>
               {settingsDropdown.open && (
                 <div className="absolute top-full right-0 z-30 mt-1 w-52 rounded-sm border border-hairline bg-[var(--surface-elevated)] py-1 shadow-md">
-                  <p className="eyebrow px-3 pb-0.5 pt-1.5 text-[9px] uppercase tracking-wider text-text-muted">
+                  <p className="eyebrow px-3 pb-0.5 pt-1.5 text-[9px] text-text-muted">
                     Chart Settings
                   </p>
                   <ToggleRow
@@ -620,6 +655,7 @@ export function TechnicalChart({
                       />
                       <YAxis
                         domain={[priceMin, priceMax]}
+                        allowDataOverflow
                         scale={yScale}
                         tick={TICK_STYLE}
                         axisLine={false}
@@ -635,7 +671,7 @@ export function TechnicalChart({
                           <Line
                             type="monotone"
                             dataKey="bollUpper"
-                            stroke="#bdbbff"
+                            stroke="var(--text-strong)"
                             strokeWidth={1}
                             strokeDasharray="4 3"
                             strokeOpacity={0.7}
@@ -647,7 +683,7 @@ export function TechnicalChart({
                           <Line
                             type="monotone"
                             dataKey="bollMid"
-                            stroke="#bdbbff"
+                            stroke="var(--text-strong)"
                             strokeWidth={1}
                             strokeOpacity={0.5}
                             dot={false}
@@ -658,7 +694,7 @@ export function TechnicalChart({
                           <Line
                             type="monotone"
                             dataKey="bollLower"
-                            stroke="#bdbbff"
+                            stroke="var(--text-strong)"
                             strokeWidth={1}
                             strokeDasharray="4 3"
                             strokeOpacity={0.7}
@@ -705,11 +741,11 @@ export function TechnicalChart({
                       {settings.showAvgBuy && avgBuyP != null && avgBuyP > 0 && (
                         <ReferenceLine
                           y={avgBuyP}
-                          stroke="#fc4c02"
+                          stroke="#c98f5a"
                           strokeDasharray="4 4"
                           label={{
                             value: `Avg ${fmtNum(avgBuyP, dp)}`,
-                            fill: "#fc4c02",
+                            fill: "#c98f5a",
                             fontSize: 10,
                             position: "insideTopRight",
                           }}
@@ -837,7 +873,7 @@ export function TechnicalChart({
                         <Line
                           type="monotone"
                           dataKey="rsi"
-                          stroke="#bdbbff"
+                          stroke="var(--text-strong)"
                           strokeWidth={1.5}
                           dot={false}
                           isAnimationActive={false}
@@ -894,7 +930,7 @@ export function TechnicalChart({
                         <Line
                           type="monotone"
                           dataKey="macdLine"
-                          stroke="#fc4c02"
+                          stroke="#c98f5a"
                           strokeWidth={1.5}
                           dot={false}
                           isAnimationActive={false}
@@ -904,7 +940,7 @@ export function TechnicalChart({
                         <Line
                           type="monotone"
                           dataKey="macdSignal"
-                          stroke="#bdbbff"
+                          stroke="var(--text-strong)"
                           strokeWidth={1.5}
                           dot={false}
                           isAnimationActive={false}
@@ -923,14 +959,14 @@ export function TechnicalChart({
               {(indicators.ma || indicators.bollinger) && (
                 <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-t border-hairline px-3 py-2">
                   {indicators.bollinger && (
-                    <span className="eyebrow flex items-center gap-1.5 text-[10px]">
-                      <span className="inline-block h-px w-4" style={{ background: "#bdbbff" }} />
+                    <span className="eyebrow flex items-center gap-1.5 text-xs">
+                      <span className="inline-block h-px w-4" style={{ background: "#7fa3b5" }} />
                       BB (20,2)
                     </span>
                   )}
                   {indicators.ma &&
                     SMA_PERIODS.map((p) => (
-                      <span key={p} className="eyebrow flex items-center gap-1.5 text-[10px]">
+                      <span key={p} className="eyebrow flex items-center gap-1.5 text-xs">
                         <span
                           className="inline-block h-px w-4"
                           style={{ background: SMA_COLORS[p] }}
@@ -940,7 +976,7 @@ export function TechnicalChart({
                     ))}
                   {indicators.ma &&
                     EMA_PERIODS.map((p) => (
-                      <span key={p} className="eyebrow flex items-center gap-1.5 text-[10px]">
+                      <span key={p} className="eyebrow flex items-center gap-1.5 text-xs">
                         <span
                           className="inline-block h-px w-4"
                           style={{ background: EMA_COLORS[p], opacity: 0.8 }}

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { holdings, lots } from "@/server/db/schema";
+import { getFxRates } from "@/server/market/fx";
 import { fetchHistory, fetchFundamentals } from "@/server/market/yahoo";
 import type { HistoryRange } from "@/server/market/types";
 import type {
@@ -84,12 +85,16 @@ export async function getPortfolioAnalysis(
 
   if (holdingRows.length === 0) return emptyAnalysis(range, benchmark);
 
+  // Native units per pound: 100 for pence, 1 for pounds, live FX for the rest.
+  const fxRates = await getFxRates(holdingRows.map((h) => h.currency));
+  const perPound = (currency = "GBP") => 1 / (fxRates[currency] ?? 1);
+
   const unitsByTicker = new Map<string, number>();
   const costByTicker = new Map<string, number>();
   for (const l of lotRows) {
     unitsByTicker.set(l.ticker, (unitsByTicker.get(l.ticker) ?? 0) + l.units);
     const h = holdingRows.find((r) => r.ticker === l.ticker);
-    const div = h?.currency === "GBp" ? 100 : 1;
+    const div = perPound(h?.currency);
     costByTicker.set(l.ticker, (costByTicker.get(l.ticker) ?? 0) + (l.buyPrice * l.units) / div);
   }
 
@@ -125,7 +130,7 @@ export async function getPortfolioAnalysis(
   for (const h of holdingRows) {
     const bars = histResults.get(h.ticker) ?? [];
     const lastClose = bars.at(-1)?.close ?? 0;
-    const div = h.currency === "GBp" ? 100 : 1;
+    const div = perPound(h.currency);
     mvByTicker.set(h.ticker, (lastClose * (unitsByTicker.get(h.ticker) ?? 0)) / div);
   }
   const totalMV = [...mvByTicker.values()].reduce((s, v) => s + v, 0);
@@ -143,7 +148,7 @@ export async function getPortfolioAnalysis(
     for (const h of holdingRows) {
       const bar = (histResults.get(h.ticker) ?? []).find((b) => b.ts === ts);
       if (!bar) continue;
-      const div = h.currency === "GBp" ? 100 : 1;
+      const div = perPound(h.currency);
       total += (bar.close * (unitsByTicker.get(h.ticker) ?? 0)) / div;
       covered = true;
     }
@@ -282,7 +287,7 @@ export async function getPortfolioAnalysis(
     .map((h) => {
       const fund = fundResults.get(h.ticker);
       const units = unitsByTicker.get(h.ticker) ?? 0;
-      const div = h.currency === "GBp" ? 100 : 1;
+      const div = perPound(h.currency);
       const annualIncomeGBP = fund?.divRateAnnual ? (fund.divRateAnnual * units) / div : 0;
       const costGBP = costByTicker.get(h.ticker) ?? 0;
       return {

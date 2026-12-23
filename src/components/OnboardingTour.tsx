@@ -158,13 +158,13 @@ export function OnboardingTour({ onDone }: { onDone: () => void }) {
         <div className="mt-4 flex items-center justify-between">
           <button
             onClick={onDone}
-            className="font-mono text-[10px] uppercase tracking-[0.08em] text-text-muted transition-colors hover:text-text-body"
+            className="font-mono text-xs text-text-muted transition-colors hover:text-text-body"
           >
             Skip tour
           </button>
           <button
             onClick={next}
-            className="rounded-sm bg-[var(--accent-mint)] px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--canvas-dark)] transition-opacity hover:opacity-80"
+            className="rounded-full bg-[var(--primary)] px-4 py-1.5 text-sm font-semibold text-[var(--on-primary)] transition-opacity hover:opacity-80"
           >
             {step < STEPS.length - 1 ? "Next →" : "Finish"}
           </button>

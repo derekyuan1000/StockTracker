@@ -20,7 +20,7 @@ function PrivacyPage() {
   return (
     <PublicShell>
       <div className="mx-auto max-w-[720px] py-8">
-        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+        <p className="font-mono text-[13px] text-[var(--text-muted)]">
           Last updated: 31 August 2026
         </p>
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-[var(--text-strong)]">
@@ -35,8 +35,10 @@ function PrivacyPage() {
         <Section title="1. Information we collect">
           <p>
             <strong className="font-medium text-[var(--text-strong)]">Account information.</strong>{" "}
-            When you sign in with Google, we receive your name, email address, and profile picture
-            from Google. This information is stored in our database to identify your account.
+            When you sign in with Google or GitHub, we receive your name, email address, and profile
+            picture from them. If you sign up with an email and password instead, we store your
+            name, your email address, and a scrambled (hashed) copy of your password, never the
+            password itself.
           </p>
           <p>
             <strong className="font-medium text-[var(--text-strong)]">Portfolio data.</strong> We
@@ -99,16 +101,24 @@ function PrivacyPage() {
                 href="https://policies.google.com/privacy"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+                className="text-text-strong underline-offset-2 hover:underline"
               >
                 Google's Privacy Policy
               </a>
               .
             </li>
             <li>
+              <strong className="font-medium text-[var(--text-strong)]">GitHub</strong> — used for
+              sign-in, if you choose it.
+            </li>
+            <li>
+              <strong className="font-medium text-[var(--text-strong)]">Resend</strong> — used to
+              send verification and password reset emails to your address.
+            </li>
+            <li>
               <strong className="font-medium text-[var(--text-strong)]">Yahoo Finance</strong> —
-              used to fetch real-time and historical market data. We retrieve publicly available
-              price data; no personal data is sent to Yahoo.
+              used to fetch current and historical market data. We retrieve publicly available price
+              data; no personal data is sent to Yahoo.
             </li>
             <li>
               <strong className="font-medium text-[var(--text-strong)]">Vercel</strong> — our
@@ -120,9 +130,10 @@ function PrivacyPage() {
 
         <Section title="5. Community and public profiles">
           <p>
-            If you enable <em>Public portfolio</em> in Settings, your name and trade history will be
-            visible to other users on the community feed and leaderboard. You can turn this off at
-            any time in Settings, which will immediately hide your data from the public feed.
+            If you enable <em>Public portfolio</em> in Settings, your name, holdings, and trade
+            history, including amounts, will be visible to anyone on the community feed, the
+            leaderboard and your public profile. You can turn this off at any time in Settings,
+            which will immediately hide your data from the public feed.
           </p>
         </Section>
 
@@ -132,7 +143,7 @@ function PrivacyPage() {
             account and all associated data, please contact us at{" "}
             <a
               href="mailto:contact@derekyuan.co.uk"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               contact@derekyuan.co.uk
             </a>{" "}
@@ -171,7 +182,7 @@ function PrivacyPage() {
             To exercise any of these rights, contact us at{" "}
             <a
               href="mailto:contact@derekyuan.co.uk"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               contact@derekyuan.co.uk
             </a>
@@ -209,7 +220,7 @@ function PrivacyPage() {
             If you have any questions or concerns about this Privacy Policy, please contact:{" "}
             <a
               href="mailto:contact@derekyuan.co.uk"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               contact@derekyuan.co.uk
             </a>

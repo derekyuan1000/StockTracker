@@ -67,7 +67,7 @@ function ResetPasswordPage() {
                 </p>
                 <button
                   onClick={() => void navigate({ to: "/login" })}
-                  className="w-full rounded-sm bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90"
+                  className="w-full rounded-full bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90"
                 >
                   Go to sign in
                 </button>
@@ -111,7 +111,7 @@ function ResetPasswordPage() {
                   <button
                     type="submit"
                     disabled={loading || !token}
-                    className="w-full rounded-sm bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                    className="w-full rounded-full bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     {loading ? "…" : "Reset password"}
                   </button>
