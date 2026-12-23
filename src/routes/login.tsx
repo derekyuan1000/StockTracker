@@ -88,7 +88,9 @@ function LoginPage() {
     if (!session) return;
     // The route guard may still have "signed out" cached from before.
     queryClient.removeQueries({ queryKey: ["session"] });
-    void navigate({ href: after });
+    // An app waiting to connect is answered by the server, not by a page.
+    if (after.startsWith("/api/")) window.location.assign(after);
+    else void navigate({ href: after });
   }, [session, navigate, queryClient, after]);
 
   function switchMode(next: "signin" | "signup") {
@@ -286,7 +288,9 @@ function LoginPage() {
                 {forgotMode
                   ? "Enter your email and we'll send you a reset link."
                   : next
-                    ? `Sign in to see ${next.slice(1).split(/[/?]/)[0]}.`
+                    ? next.startsWith("/api/")
+                      ? "Sign in to connect your app."
+                      : `Sign in to see ${next.slice(1).split(/[/?]/)[0]}.`
                     : mode === "signin"
                       ? "Welcome back."
                       : "Free. Your portfolio stays private unless you share it."}

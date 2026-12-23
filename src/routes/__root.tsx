@@ -114,7 +114,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
     // Onboarding gate: redirect new users to /welcome on first login.
     // Cache for 5 min — onboarded flag rarely changes after first login.
-    if (location.pathname !== "/welcome" && location.pathname !== "/login") {
+    if (!["/welcome", "/login", "/connect"].includes(location.pathname)) {
       const settings = await context.queryClient.fetchQuery({
         queryKey: ["settings"],
         queryFn: () => getSettings(),

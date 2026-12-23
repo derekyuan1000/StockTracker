@@ -2,10 +2,13 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { bearer } from "better-auth/plugins/bearer";
+import { jwt } from "better-auth/plugins/jwt";
+import { oauthProvider } from "@better-auth/oauth-provider";
 import { expo } from "@better-auth/expo";
 import { Resend } from "resend";
 import { db } from "@/server/db/client";
 import { getAuthEnv } from "@/server/env";
+import { MCP_SCOPE } from "@/server/mcp/scope";
 
 const { secret, baseURL, googleClientId, googleClientSecret } = getAuthEnv();
 
@@ -167,5 +170,25 @@ export const auth = betterAuth({
       };
     return providers;
   })(),
-  plugins: [expo(), bearer(), tanstackStartCookies()],
+  // The jwt plugin's own token route would hand session tokens to scripts; nothing here needs it.
+  disabledPaths: ["/token"],
+  plugins: [
+    expo(),
+    bearer(),
+    // Signs the access tokens given to connected apps.
+    jwt({ disableSettingJwtHeader: true, jwt: { issuer: baseURL } }),
+    // Lets AI apps connect to /mcp. An app always has to be approved on the /connect page first.
+    oauthProvider({
+      loginPage: "/oauth/login",
+      consentPage: "/oauth/consent",
+      scopes: [MCP_SCOPE, "offline_access"],
+      validAudiences: [`${baseURL}/mcp`],
+      grantTypes: ["authorization_code", "refresh_token"],
+      // MCP apps register themselves the first time they connect.
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      silenceWarnings: { oauthAuthServerConfig: true },
+    }),
+    tanstackStartCookies(),
+  ],
 });

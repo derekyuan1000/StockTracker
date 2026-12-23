@@ -349,6 +349,11 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
       return new Date(n * 1000).toISOString().slice(0, 10);
     };
 
+    // For shares priced in pence Yahoo gives the dividend in pounds, and works the yield
+    // out from the two as they are, so both come back 100 times too small.
+    const inPence = q.currency === "GBp" ? 100 : 1;
+    const perShare = (raw: unknown) => (typeof raw === "number" ? raw * inPence : undefined);
+
     return {
       pe: (q.trailingPE as number | undefined) ?? undefined,
       forwardPe: (q.forwardPE as number | undefined) ?? undefined,
@@ -358,8 +363,8 @@ export async function fetchFundamentals(ticker: string): Promise<Fundamentals> {
       priceToBook,
       mktCap: (q.marketCap as number | undefined) ?? undefined,
       evEbitda,
-      divYield: (q.trailingAnnualDividendYield as number | undefined) ?? undefined,
-      divRateAnnual: (q.trailingAnnualDividendRate as number | undefined) ?? undefined,
+      divYield: perShare(q.trailingAnnualDividendYield),
+      divRateAnnual: perShare(q.trailingAnnualDividendRate),
       exDivDate: tsToDate(q.exDividendDate),
       divPayDate: tsToDate(q.dividendDate),
       payoutRatio: (q.payoutRatio as number | undefined) ?? undefined,

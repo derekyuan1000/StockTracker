@@ -673,13 +673,18 @@ export const getPortfolioHistory = createServerFn()
 
     // Forward-fill each holding so every timestamp has a value once the holding starts
     const tsMap = new Map<number, number>();
-    for (const hist of histories) {
+    for (const [i, hist] of histories.entries()) {
       if (hist.length === 0) continue;
       const byTs = new Map(hist.map((p) => [p.ts, p.value]));
       const startTs = hist[0].ts;
+      const ownedFrom = earliestBought.get(holdingRows[i].ticker) ?? startTs;
       let last = 0;
       for (const ts of allTs) {
-        if (ts < startTs) continue; // holding didn't exist yet
+        if (ts < startTs) {
+          // Owned already, but its market opened later than the others: use its first price.
+          if (ts >= ownedFrom) tsMap.set(ts, (tsMap.get(ts) ?? 0) + hist[0].value);
+          continue;
+        }
         if (byTs.has(ts)) last = byTs.get(ts)!;
         if (last > 0) tsMap.set(ts, (tsMap.get(ts) ?? 0) + last);
       }

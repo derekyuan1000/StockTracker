@@ -18,6 +18,35 @@ function chunk<T>(arr: T[], n: number): T[][] {
   return out;
 }
 
+const DAY_MS = 86_400_000;
+
+/**
+ * One closing price per calendar day. London and New York bars are stamped with different
+ * opening times, so without this they never line up.
+ */
+export function byDay(bars: { ts: number; close: number }[]) {
+  const days = new Map<number, number>();
+  for (const b of [...bars].sort((x, y) => x.ts - y.ts))
+    if (b.close > 0) days.set(Math.floor(b.ts / DAY_MS) * DAY_MS, b.close);
+  return [...days].map(([ts, close]) => ({ ts, close }));
+}
+
+/** Adds series up day by day, carrying a price over the days its market was shut. */
+export function sumByDay(series: { bars: { ts: number; close: number }[]; units: number }[]) {
+  const live = series.filter((s) => s.bars.length > 0);
+  const days = [...new Set(live.flatMap((s) => s.bars.map((b) => b.ts)))].sort((a, b) => a - b);
+  const totals = days.map((ts) => ({ ts, close: 0 }));
+  for (const { bars, units } of live) {
+    let next = 0;
+    let price = bars[0].close;
+    days.forEach((ts, i) => {
+      while (next < bars.length && bars[next].ts <= ts) price = bars[next++].close;
+      totals[i].close += price * units;
+    });
+  }
+  return totals;
+}
+
 function alignSeries(
   a: { ts: number; ret: number }[],
   b: { ts: number; ret: number }[],
@@ -71,7 +100,7 @@ function maxDrawdown(prices: number[]): { pct: number; series: number[] } {
   return { pct: maxDD, series };
 }
 
-const RF_DAILY = 0.04 / 252;
+const RISK_FREE = 0.04;
 
 export async function getPortfolioAnalysis(
   userId: string,
@@ -105,7 +134,7 @@ export async function getPortfolioAnalysis(
       batch.map((t) => fetchHistory(t, range as HistoryRange)),
     );
     results.forEach((r, i) => {
-      histResults.set(batch[i], r.status === "fulfilled" ? r.value : []);
+      histResults.set(batch[i], r.status === "fulfilled" ? byDay(r.value) : []);
     });
   }
 
@@ -121,7 +150,7 @@ export async function getPortfolioAnalysis(
   if (benchmark) {
     try {
       const bars = await fetchHistory(benchmark, range as HistoryRange);
-      benchReturns = toReturns(bars);
+      benchReturns = toReturns(byDay(bars));
     } catch {}
   }
 
@@ -136,35 +165,21 @@ export async function getPortfolioAnalysis(
   const totalMV = [...mvByTicker.values()].reduce((s, v) => s + v, 0);
 
   // ─── Risk ────────────────────────────────────────────────────────────────────
-  const allTs = [
-    ...new Set([...histResults.values()].flatMap((bars) => bars.map((b) => b.ts))),
-  ].sort((a, b) => a - b);
-
-  const portfolioPrices: number[] = [];
-  const portfolioTs: number[] = [];
-  for (const ts of allTs) {
-    let total = 0;
-    let covered = false;
-    for (const h of holdingRows) {
-      const bar = (histResults.get(h.ticker) ?? []).find((b) => b.ts === ts);
-      if (!bar) continue;
-      const div = perPound(h.currency);
-      total += (bar.close * (unitsByTicker.get(h.ticker) ?? 0)) / div;
-      covered = true;
-    }
-    if (covered && total > 0) {
-      portfolioPrices.push(total);
-      portfolioTs.push(ts);
-    }
-  }
-
-  const portfolioReturns = toReturns(
-    portfolioTs.map((ts, i) => ({ ts, close: portfolioPrices[i] })),
-  );
+  const totals = sumByDay(
+    holdingRows.map((h) => ({
+      bars: histResults.get(h.ticker) ?? [],
+      units: (unitsByTicker.get(h.ticker) ?? 0) / perPound(h.currency),
+    })),
+  ).filter((t) => t.close > 0);
+  const portfolioTs = totals.map((t) => t.ts);
+  const portfolioPrices = totals.map((t) => t.close);
+  const portfolioReturns = toReturns(totals);
   const rets = portfolioReturns.map((r) => r.ret);
   const sd = stddev(rets);
-  const annualizedVol = sd * Math.sqrt(252) * 100;
-  const sharpe = sd > 0 ? ((mean(rets) - RF_DAILY) / sd) * Math.sqrt(252) : 0;
+  // The 5-year history is weekly; every other range is daily.
+  const perYear = range === "5Y" ? 52 : 252;
+  const annualizedVol = sd * Math.sqrt(perYear) * 100;
+  const sharpe = sd > 0 ? ((mean(rets) - RISK_FREE / perYear) / sd) * Math.sqrt(perYear) : 0;
   const { pct: maxDD, series: ddSeries } = maxDrawdown(portfolioPrices);
 
   let betaVsBenchmark: number | null = null;

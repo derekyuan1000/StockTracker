@@ -21,7 +21,7 @@ function PrivacyPage() {
     <PublicShell>
       <div className="mx-auto max-w-[720px] py-8">
         <p className="font-mono text-[13px] text-[var(--text-muted)]">
-          Last updated: 31 August 2026
+          Last updated: 23 December 2026
         </p>
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-[var(--text-strong)]">
           Privacy Policy
@@ -137,7 +137,21 @@ function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="6. Data retention and deletion">
+        <Section title="6. AI apps you connect">
+          <p>
+            You can let an AI app such as Claude read your portfolio. This only happens if you
+            approve it. The app can then see your holdings, transactions, cash balance, notes and
+            analysis, but it can&rsquo;t change anything. What it reads is sent to the company that
+            runs it and is covered by their privacy policy.
+          </p>
+          <p>
+            We store which apps you approved and when. You can disconnect one at any time in
+            Settings, which stops its access straight away. It doesn&rsquo;t delete what the app has
+            already read.
+          </p>
+        </Section>
+
+        <Section title="7. Data retention and deletion">
           <p>
             We retain your data for as long as your account is active. If you wish to delete your
             account and all associated data, please contact us at{" "}
@@ -151,7 +165,7 @@ function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="7. Your rights (GDPR / UK GDPR)">
+        <Section title="8. Your rights (GDPR / UK GDPR)">
           <p>
             If you are located in the United Kingdom or European Economic Area, you have the
             following rights regarding your personal data:
@@ -190,7 +204,7 @@ function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="8. Cookies">
+        <Section title="9. Cookies">
           <p>
             StockTracker uses only strictly necessary cookies to maintain your authenticated
             session. We do not use tracking cookies or third-party analytics cookies. You can delete
@@ -199,7 +213,7 @@ function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="9. Children's privacy">
+        <Section title="10. Children's privacy">
           <p>
             StockTracker is not directed at children under 13 years of age. We do not knowingly
             collect personal data from children. If you believe a child has provided us with
@@ -207,7 +221,7 @@ function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="10. Changes to this policy">
+        <Section title="11. Changes to this policy">
           <p>
             We may update this Privacy Policy from time to time. The date at the top of this page
             indicates when it was last revised. Continued use of StockTracker after any changes
@@ -215,7 +229,7 @@ function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="11. Contact">
+        <Section title="12. Contact">
           <p>
             If you have any questions or concerns about this Privacy Policy, please contact:{" "}
             <a
