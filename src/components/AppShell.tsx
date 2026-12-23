@@ -111,7 +111,10 @@ function londonTimeParts(date: Date) {
   const parts = LONDON_TIME_FORMAT.formatToParts(date);
   const hh = parts.find((p) => p.type === "hour")?.value ?? "00";
   const mm = parts.find((p) => p.type === "minute")?.value ?? "00";
-  const zone = parts.find((p) => p.type === "timeZoneName")?.value ?? "GMT";
+  const zone = (parts.find((p) => p.type === "timeZoneName")?.value ?? "GMT").replace(
+    "GMT+0",
+    "GMT",
+  );
   return { hh, mm, zone };
 }
 

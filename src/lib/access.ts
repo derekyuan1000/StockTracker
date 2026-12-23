@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { authClient, useSession } from "@/lib/auth-client";
@@ -5,10 +6,18 @@ import { authClient, useSession } from "@/lib/auth-client";
 /** App pages a visitor can open without an account. Everything else needs sign-in. */
 const OPEN_PAGES = ["/", "/community", "/login", "/privacy", "/terms"];
 
+const never = () => () => {};
+
 /** Says whether a page is off limits to the current visitor. Nothing is locked while the session loads. */
 export function useLocked() {
   const { data: session, isPending } = useSession();
-  const signedOut = !isPending && !session?.user;
+  // The server never knows the session here, so the first browser render has to match it.
+  const hydrated = useSyncExternalStore(
+    never,
+    () => true,
+    () => false,
+  );
+  const signedOut = hydrated && !isPending && !session?.user;
   return {
     signedOut,
     isLocked: (to: string) => signedOut && !OPEN_PAGES.includes(to),
