@@ -24,8 +24,10 @@ import { getPortfolio } from "@/fns/holdings";
 import { compute } from "@stocktracker/shared";
 import { fmtGBP } from "@/lib/format";
 import { BarChart3 } from "lucide-react";
+import { DotBar } from "@/components/Dots";
 import {
   PALETTE,
+  CHART_TICK,
   getSectorColor,
   CHART_TOOLTIP_STYLE,
   CHART_TOOLTIP_LABEL,
@@ -61,8 +63,6 @@ const BENCHMARKS = [
   { label: "MSCI World", ticker: "URTH" },
 ] as const;
 
-const CHART_TICK = { fill: "var(--text-muted)", fontSize: 11, fontFamily: "JetBrains Mono" };
-
 function AnalysisPage() {
   const [range, setRange] = useState<AnalysisRange>("1Y");
   const [benchmark, setBenchmark] = useState("");
@@ -78,6 +78,13 @@ function AnalysisPage() {
     staleTime: 5 * 60_000,
   });
 
+  // Sorted once, so each bar's colour comes from the same row as its length.
+  const byContribution = useMemo(
+    () =>
+      [...(analysis?.attribution.byHolding ?? [])].sort((a, b) => b.contribution - a.contribution),
+    [analysis],
+  );
+
   const computed = useMemo(
     () => compute(portfolio?.holdings ?? [], portfolio?.cashGBP ?? 0),
     [portfolio],
@@ -87,10 +94,7 @@ function AnalysisPage() {
     <AppShell>
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-text-muted">Portfolio</p>
-          <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">
-            Analysis
-          </h1>
+          <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Analysis</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -109,7 +113,7 @@ function AnalysisPage() {
               <button
                 key={r}
                 onClick={() => setRange(r)}
-                className={`rounded-xs px-2.5 py-1 font-mono text-xs uppercase tracking-[0.04em] transition-colors ${
+                className={`rounded-xs px-2.5 py-1 font-mono text-xs transition-colors ${
                   range === r
                     ? "bg-[var(--primary)] text-[var(--on-primary)]"
                     : "text-text-muted hover:text-text-body"
@@ -218,7 +222,7 @@ function AnalysisPage() {
 
             {analysis.diversification.correlation && (
               <div className="mt-4 overflow-x-auto rounded-lg border border-hairline p-4">
-                <p className="mb-3 font-mono text-[10px] uppercase tracking-wider text-text-muted">
+                <p className="mb-3 font-mono text-xs text-text-muted">
                   Correlation matrix (top 15 holdings)
                 </p>
                 <CorrelationMatrix
@@ -242,9 +246,7 @@ function AnalysisPage() {
               <div className="h-[260px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={[...analysis.attribution.byHolding].sort(
-                      (a, b) => b.contribution - a.contribution,
-                    )}
+                    data={byContribution}
                     layout="vertical"
                     margin={{ top: 4, right: 16, left: 0, bottom: 0 }}
                   >
@@ -269,8 +271,8 @@ function AnalysisPage() {
                       cursor={{ fill: "rgba(0,0,0,0.04)" }}
                     />
                     <ReferenceLine x={0} stroke="var(--hairline)" />
-                    <Bar dataKey="contribution" radius={[0, 2, 2, 0]}>
-                      {analysis.attribution.byHolding.map((h) => (
+                    <Bar dataKey="contribution" shape={DotBar}>
+                      {byContribution.map((h) => (
                         <Cell
                           key={h.ticker}
                           fill={h.contribution >= 0 ? "var(--up)" : "var(--down)"}
@@ -330,11 +332,7 @@ function AnalysisPage() {
                       ]}
                       cursor={{ fill: "rgba(0,0,0,0.04)" }}
                     />
-                    <Bar
-                      dataKey="annualIncomeGBP"
-                      fill="var(--brand-periwinkle)"
-                      radius={[2, 2, 0, 0]}
-                    />
+                    <Bar dataKey="annualIncomeGBP" fill={PALETTE[1]} radius={[2, 2, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -363,8 +361,8 @@ function Section({
   return (
     <section className="rounded-lg border border-hairline bg-[var(--surface-card)] p-5">
       <div className="mb-4 border-b border-hairline pb-3">
-        <p className="eyebrow text-text-muted">{title}</p>
-        {subtitle && <p className="mt-0.5 text-xs text-text-muted opacity-70">{subtitle}</p>}
+        <p className="eyebrow">{title}</p>
+        {subtitle && <p className="mt-0.5 text-xs text-text-muted">{subtitle}</p>}
       </div>
       {children}
     </section>
@@ -390,9 +388,9 @@ function KpiCard({
         : "text-text-strong";
   return (
     <div className="rounded-md border border-hairline bg-[var(--surface-elevated)] px-4 py-3">
-      <p className="font-mono text-[10px] uppercase tracking-wider text-text-muted">{label}</p>
+      <p className="font-mono text-xs text-text-muted">{label}</p>
       <p className={`num mt-1 text-lg font-semibold ${valueClass}`}>{value}</p>
-      {sub && <p className="mt-0.5 truncate text-[11px] text-text-muted">{sub}</p>}
+      {sub && <p className="mt-0.5 truncate text-[13px] text-text-muted">{sub}</p>}
     </div>
   );
 }
@@ -406,7 +404,7 @@ function DonutCard({
 }) {
   return (
     <div className="rounded-md border border-hairline p-3">
-      <p className="mb-2 font-mono text-[11px] uppercase tracking-wider text-text-muted">{title}</p>
+      <p className="mb-2 font-mono text-[13px] text-text-muted">{title}</p>
       <div className="h-[110px]">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
@@ -438,8 +436,8 @@ function DonutCard({
       </div>
       <ul className="mt-1 space-y-1">
         {data.slice(0, 5).map((d) => (
-          <li key={d.label} className="flex items-center gap-2 text-[11px]">
-            <span className="size-2 shrink-0 rounded-sm" style={{ background: d.color }} />
+          <li key={d.label} className="flex items-center gap-2 text-[13px]">
+            <span className="size-2 shrink-0 rounded-full" style={{ background: d.color }} />
             <span className="truncate text-text-muted">{d.label}</span>
             <span className="num ml-auto text-text-body">{d.pct.toFixed(1)}%</span>
           </li>

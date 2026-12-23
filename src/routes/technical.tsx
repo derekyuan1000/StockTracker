@@ -76,8 +76,7 @@ function TechnicalPage() {
     <AppShell>
       {/* ── Page header ───────────────────────────────────────────────────── */}
       <div className="mb-6">
-        <p className="eyebrow text-text-muted">Charts</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">
           Technical Analysis
         </h1>
       </div>
@@ -146,7 +145,7 @@ function TechnicalPage() {
               <button
                 key={h.ticker}
                 onClick={() => submitTicker(h.ticker)}
-                className={`num rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                className={`num rounded px-2 py-0.5 text-[13px] font-medium transition-colors ${
                   h.ticker === currentTicker
                     ? "bg-[var(--primary)]/10 text-[var(--primary)] ring-1 ring-[var(--primary)]/30"
                     : "border border-hairline text-text-muted hover:border-[var(--primary)]/40 hover:text-text-body"

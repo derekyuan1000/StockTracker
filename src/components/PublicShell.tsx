@@ -19,7 +19,7 @@ function PublicNav({ onDark }: { onDark: boolean }) {
     navigate({ to: "/login" });
   }
 
-  const link = `font-mono text-[11px] uppercase tracking-[0.08em] transition-colors ${
+  const link = `font-mono text-[13px] transition-colors ${
     onDark ? "text-white/55 hover:text-white" : "text-text-muted hover:text-text-body"
   }`;
 
@@ -30,7 +30,7 @@ function PublicNav({ onDark }: { onDark: boolean }) {
           <Link
             to="/settings"
             aria-label="Settings"
-            className={`grid size-8 place-items-center rounded-sm transition-colors ${
+            className={`hidden size-8 place-items-center rounded-sm sm:grid transition-colors ${
               onDark
                 ? "text-white/60 hover:bg-white/10 hover:text-white"
                 : "text-text-muted hover:bg-[var(--surface-elevated)] hover:text-text-body"
@@ -46,19 +46,19 @@ function PublicNav({ onDark }: { onDark: boolean }) {
               className="size-7 rounded-full"
             />
           ) : (
-            <span className="grid size-7 place-items-center rounded-full bg-[var(--accent-mint)] text-[11px] font-semibold text-[var(--text-strong)]">
+            <span className="grid size-7 place-items-center rounded-full bg-[var(--accent-mint)] text-[13px] font-semibold text-[var(--text-strong)]">
               {(user.name || user.email || "?").charAt(0).toUpperCase()}
             </span>
           )}
           <Link to="/dashboard" className={link}>
             Dashboard
           </Link>
-          <button onClick={handleSignOut} className={link}>
+          <button onClick={handleSignOut} className={`hidden sm:block ${link}`}>
             Sign out
           </button>
         </>
       ) : (
-        <Button asChild size="sm" variant={onDark ? "mint" : "default"}>
+        <Button asChild size="sm" variant="default">
           <Link to="/login">Sign in</Link>
         </Button>
       )}
@@ -82,7 +82,7 @@ export function PublicShell({
     : "bg-[var(--canvas)] text-[var(--text-strong)] border-b border-hairline";
 
   const navLink = (active = false) =>
-    `px-3 py-1 font-mono text-xs uppercase tracking-[0.08em] transition-colors ${
+    `px-3 py-1 font-mono text-xs transition-colors ${
       active
         ? onDark
           ? "text-[var(--on-dark)]"
@@ -100,8 +100,8 @@ export function PublicShell({
             <Link to={session?.user ? "/dashboard" : "/"}>
               <Logo size={20} showWordmark onDark={onDark} />
             </Link>
-            <span className={`h-5 w-px ${onDark ? "bg-white/15" : "bg-hairline"}`} />
-            <nav className="flex items-center gap-1">
+            <span className={`hidden h-5 w-px sm:block ${onDark ? "bg-white/15" : "bg-hairline"}`} />
+            <nav className="hidden items-center gap-1 sm:flex">
               <Link
                 to="/"
                 activeProps={{ className: navLink(true) }}

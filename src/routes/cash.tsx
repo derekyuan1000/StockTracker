@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowDownCircle, ArrowUpCircle, Trash2 } from "lucide-react";
+import { TradeChip } from "@/components/TradeChip";
 import { AppShell } from "@/components/AppShell";
 import { addCashFlow, deleteCashFlow, getCashFlows, setCashBalance } from "@/fns/holdings";
 import { fmtGBP } from "@/lib/format";
@@ -82,8 +83,7 @@ function CashPage() {
     <AppShell>
       {/* Page header */}
       <div className="mb-8">
-        <p className="eyebrow text-text-muted">Cash Account</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">Cash</h1>
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Cash</h1>
         <p className="mt-2 text-[15px] text-text-muted">
           Track deposits and withdrawals; balance feeds into portfolio totals.
         </p>
@@ -91,11 +91,11 @@ function CashPage() {
 
       {/* Balance stat block — dark band */}
       <div className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <div className="rounded-sm bg-[var(--canvas-dark)] px-8 py-8 text-[var(--on-dark)]">
-          <p className="eyebrow text-[var(--accent-mint)]">Available Balance</p>
+        <div className="rounded-sm border border-hairline bg-surface p-8">
+          <p className="eyebrow">Available balance</p>
           <div
             className={`num mt-3 text-5xl font-medium tracking-[-0.02em] ${
-              cashGBP >= 0 ? "text-[var(--on-dark)]" : "text-[var(--down)]"
+              cashGBP >= 0 ? "text-text-strong" : "text-[var(--down)]"
             }`}
           >
             {fmtGBP(cashGBP)}
@@ -105,17 +105,13 @@ function CashPage() {
               <ArrowDownCircle className="mr-1.5 h-4 w-4" />
               Deposit
             </Button>
-            <Button
-              variant="ghost-line"
-              className="border-white/25 text-white/80 hover:bg-white/10"
-              onClick={() => setWithdrawOpen(true)}
-            >
+            <Button variant="ghost-line" onClick={() => setWithdrawOpen(true)}>
               <ArrowUpCircle className="mr-1.5 h-4 w-4" />
               Withdraw
             </Button>
             <button
               onClick={() => setSetBalanceOpen(true)}
-              className="ml-1 font-mono text-[11px] uppercase tracking-[0.08em] text-white/45 transition-colors hover:text-white/80"
+              className="ml-2 text-[15px] font-medium text-text-muted underline-offset-4 transition-colors hover:text-text-strong hover:underline"
             >
               Set manually
             </button>
@@ -176,17 +172,9 @@ function CashPage() {
             )}
             {flows.map((f) => (
               <TableRow key={f.id}>
-                <TableCell className="pl-6 font-mono text-xs text-text-muted">{f.date}</TableCell>
+                <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">{f.date}</TableCell>
                 <TableCell>
-                  <span
-                    className={`inline-block rounded-sm px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] ${
-                      f.type === "deposit"
-                        ? "bg-[var(--up)]/10 text-[var(--up)]"
-                        : "bg-[var(--down)]/10 text-[var(--down)]"
-                    }`}
-                  >
-                    {f.type}
-                  </span>
+                  <TradeChip type={f.type} />
                 </TableCell>
                 <TableNumericCell
                   className={`font-medium ${
@@ -358,7 +346,7 @@ function CashFlowDialog({
           <Button
             onClick={handleSubmit}
             disabled={isPending}
-            style={{ backgroundColor: accent, color: "var(--canvas-dark)" }}
+            style={{ backgroundColor: accent, color: "var(--canvas)" }}
           >
             {isPending ? "Saving…" : isDeposit ? "Deposit" : "Withdraw"}
           </Button>

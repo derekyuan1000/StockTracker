@@ -20,7 +20,7 @@ function PrivacyPage() {
   return (
     <PublicShell>
       <div className="mx-auto max-w-[720px] py-8">
-        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+        <p className="font-mono text-[13px] text-[var(--text-muted)]">
           Last updated: 31 August 2026
         </p>
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-[var(--text-strong)]">
@@ -99,7 +99,7 @@ function PrivacyPage() {
                 href="https://policies.google.com/privacy"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+                className="text-text-strong underline-offset-2 hover:underline"
               >
                 Google's Privacy Policy
               </a>
@@ -132,7 +132,7 @@ function PrivacyPage() {
             account and all associated data, please contact us at{" "}
             <a
               href="mailto:contact@derekyuan.co.uk"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               contact@derekyuan.co.uk
             </a>{" "}
@@ -171,7 +171,7 @@ function PrivacyPage() {
             To exercise any of these rights, contact us at{" "}
             <a
               href="mailto:contact@derekyuan.co.uk"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               contact@derekyuan.co.uk
             </a>
@@ -209,7 +209,7 @@ function PrivacyPage() {
             If you have any questions or concerns about this Privacy Policy, please contact:{" "}
             <a
               href="mailto:contact@derekyuan.co.uk"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               contact@derekyuan.co.uk
             </a>

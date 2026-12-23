@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { TrendingUp, Users } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { TradeChip } from "@/components/TradeChip";
+import { fmtGBP } from "@/lib/format";
 import { getPublicFeed, getPublicLeaderboard } from "@/fns/public";
 import type { PublicTrade, LeaderboardEntry } from "@/fns/public";
 
@@ -10,29 +12,13 @@ export const Route = createFileRoute("/community")({
   component: CommunityPage,
 });
 
-function BuySellChip({ type }: { type: "buy" | "sell" }) {
-  return (
-    <span
-      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] ${
-        type === "buy"
-          ? "bg-[color-mix(in_srgb,var(--up)_15%,transparent)] text-[var(--up)]"
-          : "bg-[color-mix(in_srgb,var(--down)_15%,transparent)] text-[var(--down)]"
-      }`}
-    >
-      {type}
-    </span>
-  );
-}
-
 function FeedRow({ trade }: { trade: PublicTrade }) {
   return (
-    <div className="grid grid-cols-[auto_1fr_auto] items-center gap-4 border-b border-hairline py-3.5 last:border-0">
-      <BuySellChip type={trade.type as "buy" | "sell"} />
+    <div className="grid grid-cols-[3.75rem_1fr_auto] items-center gap-4 border-b border-hairline py-3.5 last:border-0">
+      <TradeChip type={trade.type} />
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs uppercase tracking-[0.05em] text-text-strong">
-            {trade.ticker}
-          </span>
+          <span className="font-mono text-xs text-text-strong">{trade.ticker}</span>
           {trade.name ? (
             <>
               <span className="text-text-muted opacity-40">·</span>
@@ -40,15 +26,15 @@ function FeedRow({ trade }: { trade: PublicTrade }) {
             </>
           ) : null}
         </div>
-        <div className="mt-0.5 flex items-center gap-3 font-mono text-[11px] tabular-nums text-text-muted">
-          <span>{trade.units.toFixed(3)} units</span>
+        <div className="mt-0.5 flex items-center gap-3 font-mono text-[13px] tabular-nums text-text-muted">
+          <span>{trade.units.toLocaleString("en-GB", { maximumFractionDigits: 3 })} units</span>
           <span>@ {trade.price.toFixed(2)}p</span>
-          <span>£{(trade.amountGBP / 100).toFixed(2)}</span>
+          <span>{fmtGBP(trade.amountGBP)}</span>
         </div>
       </div>
       <div className="text-right">
         <span className="block text-sm font-medium text-text-body">{trade.displayName}</span>
-        <span className="block font-mono text-[11px] tabular-nums text-text-muted">
+        <span className="block font-mono text-[13px] tabular-nums text-text-muted">
           {trade.date}
         </span>
       </div>
@@ -190,9 +176,7 @@ function LeaderboardTab() {
   return (
     <div className="pt-2">
       {/* Column headers */}
-      <div
-        className={`mb-2 grid ${ROW_COLS} gap-4 font-mono text-[10px] uppercase tracking-[0.08em]`}
-      >
+      <div className={`mb-2 grid ${ROW_COLS} gap-4 font-mono text-xs `}>
         <span className="text-center text-text-muted">#</span>
         <span className="text-text-muted">Trader</span>
         <span className="text-right">{colHeader("G/L", "gl")}</span>
@@ -215,8 +199,7 @@ function CommunityPage() {
     <AppShell>
       {/* Page header */}
       <div className="mb-8">
-        <p className="eyebrow text-text-muted">Community</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">Community</h1>
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Community</h1>
         <p className="mt-2 max-w-xl text-[15px] text-text-muted">
           Trades and portfolio performance from public members.
         </p>
@@ -233,7 +216,7 @@ function CommunityPage() {
                 tab === t ? "text-text-strong" : "text-text-muted hover:text-text-body"
               }`}
             >
-              <span className="relative inline-block font-mono text-sm font-medium uppercase tracking-[0.05em]">
+              <span className="relative inline-block capitalize font-mono text-sm font-medium">
                 {t}
                 {tab === t && (
                   <span className="absolute -bottom-2 left-0 right-0 h-0.5 bg-[var(--brand-periwinkle)]" />

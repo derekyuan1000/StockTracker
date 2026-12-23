@@ -1,3 +1,4 @@
+import { CHART_TICK } from "@/lib/chart-theme";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Fragment, useMemo, useState, useEffect } from "react";
@@ -99,11 +100,11 @@ function ScatterTooltip({ active, payload }: { active?: boolean; payload?: any[]
   return (
     <div
       style={{
-        background: "var(--canvas-dark)",
-        border: "1px solid var(--brand-periwinkle)",
+        background: "var(--surface-card)",
+        border: "1px solid var(--hairline)",
         borderRadius: 8,
         fontSize: 12,
-        fontFamily: "JetBrains Mono",
+        fontFamily: "Hanken Grotesk",
         boxShadow: "0 4px 20px rgba(0,0,0,0.5)",
         padding: "8px 12px",
         lineHeight: 1.6,
@@ -114,16 +115,16 @@ function ScatterTooltip({ active, payload }: { active?: boolean; payload?: any[]
       >
         {d.name}
       </p>
-      <p style={{ color: "#929aa5", fontSize: 10, marginBottom: 6 }}>{d.sector}</p>
-      <p style={{ color: "#e2e8f0" }}>
+      <p style={{ color: "var(--text-muted)", fontSize: 10, marginBottom: 6 }}>{d.sector}</p>
+      <p style={{ color: "var(--text-body)" }}>
         Gain:{" "}
         <span style={{ color: d.y >= 0 ? "var(--up)" : "var(--down)" }}>
           {d.y >= 0 ? "+" : ""}
           {d.y.toFixed(2)}%
         </span>
       </p>
-      <p style={{ color: "#e2e8f0" }}>Held: {d.x}d</p>
-      <p style={{ color: "#e2e8f0" }}>Value: {fmtGBP(d.z)}</p>
+      <p style={{ color: "var(--text-body)" }}>Held: {d.x}d</p>
+      <p style={{ color: "var(--text-body)" }}>Value: {fmtGBP(d.z)}</p>
     </div>
   );
 }
@@ -174,10 +175,7 @@ function HoldingsPage() {
       {/* Page header */}
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-text-muted">Your Holdings</p>
-          <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">
-            Holdings
-          </h1>
+          <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Holdings</h1>
           <p className="mt-2 text-[15px] text-text-muted">
             Position-level P&amp;L. Subtotals per bucket, grand total at bottom.
           </p>
@@ -272,13 +270,13 @@ function HoldingsPage() {
                     <TableRow
                       className={
                         isFund
-                          ? "bg-[var(--brand-periwinkle)]/[0.08] hover:bg-[var(--brand-periwinkle)]/[0.08]"
+                          ? "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                           : "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                       }
                     >
                       <TableCell
                         colSpan={12}
-                        className={`px-6 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${bucketText}`}
+                        className={`px-6 py-2 font-mono text-[13px] font-semibold ${bucketText}`}
                       >
                         {isFund ? g.bucket : "Stocks"}
                       </TableCell>
@@ -289,9 +287,7 @@ function HoldingsPage() {
                           <div className="truncate font-medium leading-tight text-text-strong">
                             {r.name}
                           </div>
-                          <div className="font-mono text-[11px] uppercase text-text-muted">
-                            {r.ticker}
-                          </div>
+                          <div className="font-mono text-[13px] text-text-muted">{r.ticker}</div>
                         </TableCell>
                         <TableNumericCell className="whitespace-nowrap text-text-body">
                           {fmtNum(r.units, 2)}
@@ -365,12 +361,12 @@ function HoldingsPage() {
                     <TableRow
                       className={`text-text-muted-strong ${
                         isFund
-                          ? "bg-[var(--brand-periwinkle)]/[0.05] hover:bg-[var(--brand-periwinkle)]/[0.05]"
+                          ? "bg-transparent hover:bg-transparent"
                           : "bg-[var(--surface-elevated)]/60 hover:bg-[var(--surface-elevated)]/60"
                       }`}
                     >
                       <TableCell
-                        className={`pl-6 font-mono text-[11px] font-semibold uppercase tracking-wider ${bucketText}`}
+                        className={`pl-6 font-mono text-[13px] font-semibold ${bucketText}`}
                       >
                         Subtotal
                       </TableCell>
@@ -398,8 +394,8 @@ function HoldingsPage() {
             </TableBody>
             {p.rows.length > 0 && (
               <TableFooter>
-                <TableRow className="border-t-2 border-[var(--brand-periwinkle)]/40">
-                  <TableCell className="pl-6 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--brand-periwinkle)]">
+                <TableRow className="border-t-2 border-hairline">
+                  <TableCell className="pl-6 font-mono text-xs font-semibold text-[var(--brand-periwinkle)]">
                     Total
                   </TableCell>
                   <TableCell colSpan={2} />
@@ -431,7 +427,7 @@ function HoldingsPage() {
       <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-sm border border-hairline bg-surface p-5">
           <h3 className="text-sm font-medium text-text-strong">Contribution to unrealised gain</h3>
-          <p className="text-[11px] text-text-muted">
+          <p className="text-[13px] text-text-muted">
             Each holding&apos;s £ contribution, sorted by impact.
           </p>
           <div className="mt-4 h-[320px]">
@@ -442,32 +438,32 @@ function HoldingsPage() {
               >
                 <XAxis
                   dataKey="name"
-                  tick={{ fill: "#929aa5", fontSize: 11, fontFamily: "JetBrains Mono" }}
-                  axisLine={{ stroke: "#2b3139" }}
+                  tick={CHART_TICK}
+                  axisLine={{ stroke: "var(--hairline)" }}
                   tickLine={false}
                 />
                 <YAxis
                   tickFormatter={(v) => `£${(v / 1000).toFixed(1)}k`}
-                  tick={{ fill: "#707a8a", fontSize: 11, fontFamily: "JetBrains Mono" }}
+                  tick={CHART_TICK}
                   axisLine={false}
                   tickLine={false}
                   width={56}
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "var(--canvas-dark)",
-                    border: "1px solid var(--brand-periwinkle)",
+                    background: "var(--surface-card)",
+                    border: "1px solid var(--hairline)",
                     borderRadius: 8,
                     fontSize: 12,
-                    fontFamily: "JetBrains Mono",
+                    fontFamily: "Hanken Grotesk",
                     boxShadow: "0 4px 20px rgba(0,0,0,0.5)",
                   }}
-                  itemStyle={{ color: "#e2e8f0" }}
+                  itemStyle={{ color: "var(--text-body)" }}
                   labelStyle={{ color: "var(--brand-periwinkle)", fontSize: 11 }}
                   formatter={(v: number) => [fmtGBPSigned(v), "Gain"]}
                   cursor={{ fill: "rgba(255,255,255,0.03)" }}
                 />
-                <ReferenceLine y={0} stroke="#2b3139" />
+                <ReferenceLine y={0} stroke="var(--hairline)" />
                 <Bar dataKey="gain">
                   {[...waterfall, { name: "TOTAL", gain: total }].map((d) => (
                     <Cell
@@ -489,7 +485,7 @@ function HoldingsPage() {
 
         <div className="rounded-sm border border-hairline bg-surface p-5">
           <h3 className="text-sm font-medium text-text-strong">Gain % vs hold period</h3>
-          <p className="text-[11px] text-text-muted">
+          <p className="text-[13px] text-text-muted">
             Dot size = position value. Do longer holds compound better?
           </p>
           <div className="mt-4 h-[320px]">
@@ -500,8 +496,8 @@ function HoldingsPage() {
                   type="number"
                   name="Days"
                   tickFormatter={(v) => `${v}d`}
-                  tick={{ fill: "#707a8a", fontSize: 11, fontFamily: "JetBrains Mono" }}
-                  axisLine={{ stroke: "#2b3139" }}
+                  tick={CHART_TICK}
+                  axisLine={{ stroke: "var(--hairline)" }}
                   tickLine={false}
                 />
                 <YAxis
@@ -509,13 +505,13 @@ function HoldingsPage() {
                   type="number"
                   name="Gain %"
                   tickFormatter={(v) => `${v}%`}
-                  tick={{ fill: "#707a8a", fontSize: 11, fontFamily: "JetBrains Mono" }}
+                  tick={CHART_TICK}
                   axisLine={false}
                   tickLine={false}
                   width={48}
                 />
                 <ZAxis dataKey="z" range={[80, 600]} />
-                <ReferenceLine y={0} stroke="#2b3139" />
+                <ReferenceLine y={0} stroke="var(--hairline)" />
                 <Tooltip
                   content={ScatterTooltip}
                   cursor={{ strokeDasharray: "3 3", stroke: "var(--brand-periwinkle)" }}
@@ -676,9 +672,7 @@ function AddHoldingDialog({ onSuccess }: { onSuccess: () => void }) {
   }
 
   const FieldLabel = ({ children }: { children: React.ReactNode }) => (
-    <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-      {children}
-    </label>
+    <label className="mb-1.5 block text-xs font-semibold text-text-muted">{children}</label>
   );
 
   return (
@@ -811,7 +805,7 @@ function AddHoldingDialog({ onSuccess }: { onSuccess: () => void }) {
                   )}
                 </button>
               </div>
-              <p className="mt-1.5 text-[11px] text-text-muted">
+              <p className="mt-1.5 text-[13px] text-text-muted">
                 {priceFetching && !priceLocked
                   ? "Fetching price from Yahoo Finance…"
                   : priceLocked
@@ -929,8 +923,8 @@ function TradeDialog({
               className={`flex-1 cursor-pointer rounded-md py-1.5 text-sm font-semibold transition-all ${
                 mode === m
                   ? m === "buy"
-                    ? "bg-[var(--up)] text-[var(--canvas-dark)]"
-                    : "bg-[var(--down)] text-white"
+                    ? "bg-[var(--up)] text-[var(--canvas)]"
+                    : "bg-[var(--down)] text-[var(--canvas)]"
                   : "text-text-muted hover:text-text-strong"
               }`}
               onClick={() => {
@@ -1013,8 +1007,8 @@ function TradeDialog({
           <Button
             className={
               mode === "buy"
-                ? "bg-[var(--up)] text-[var(--canvas-dark)] hover:bg-[var(--up)]/90"
-                : "bg-[var(--down)] text-white hover:bg-[var(--down)]/90"
+                ? "bg-[var(--up)] text-[var(--canvas)] hover:bg-[var(--up)]/90"
+                : "bg-[var(--down)] text-[var(--canvas)] hover:bg-[var(--down)]/90"
             }
             onClick={handleSubmit}
             disabled={loading}

@@ -16,6 +16,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { motion } from "framer-motion";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "./ui/button";
 import { authClient, useSession } from "@/lib/auth-client";
@@ -126,15 +127,17 @@ export function MarketStatus({ onDark }: { onDark: boolean }) {
   const { hh, mm, zone } = londonTimeParts(now);
   return (
     <div
-      className={`flex items-center gap-4 text-[11px] ${onDark ? "text-white/55" : "text-text-muted"}`}
+      className={`flex items-center gap-4 text-[13px] ${onDark ? "text-white/55" : "text-text-muted"}`}
     >
       <div className="flex items-center gap-2">
         <span
           className={`inline-block size-2 rounded-full ${open ? "bg-[var(--up)] dot-live" : onDark ? "bg-white/40" : "bg-text-muted"}`}
         />
-        <span>{open ? "Markets open" : "Markets closed"}</span>
+        <span className="sr-only whitespace-nowrap md:not-sr-only">
+          {open ? "Markets open" : "Markets closed"}
+        </span>
       </div>
-      <span className="num">
+      <span className="num hidden whitespace-nowrap lg:inline">
         Updated {hh}:{mm} {zone}
       </span>
     </div>
@@ -170,7 +173,7 @@ function UserMenu({ onDark }: { onDark: boolean }) {
 
   if (!user)
     return (
-      <Button asChild size="sm" variant={onDark ? "mint" : "default"}>
+      <Button asChild size="sm" variant="default">
         <Link to="/login">Sign In / Sign Up</Link>
       </Button>
     );
@@ -180,7 +183,7 @@ function UserMenu({ onDark }: { onDark: boolean }) {
       {user.image ? (
         <img src={user.image} alt="" referrerPolicy="no-referrer" className="size-7 rounded-full" />
       ) : (
-        <span className="grid size-7 place-items-center rounded-full bg-[var(--accent-mint)] text-[11px] font-semibold text-[var(--text-strong)]">
+        <span className="grid size-7 place-items-center rounded-full bg-[var(--accent-mint)] text-[13px] font-semibold text-[var(--text-strong)]">
           {(user.name || user.email || "?").charAt(0).toUpperCase()}
         </span>
       )}
@@ -189,7 +192,7 @@ function UserMenu({ onDark }: { onDark: boolean }) {
       </span>
       <button
         onClick={handleSignOut}
-        className={`font-mono text-[11px] uppercase tracking-[0.08em] transition-colors ${
+        className={`whitespace-nowrap font-mono text-[13px] transition-colors ${
           onDark ? "text-white/55 hover:text-white" : "text-text-muted hover:text-text-body"
         }`}
       >
@@ -252,20 +255,21 @@ function SidebarNav({ collapsed }: { collapsed: boolean }) {
             title={collapsed ? item.label : undefined}
             className={`flex items-center gap-3 rounded-md px-2.5 py-2 transition-colors ${
               active
-                ? "bg-[var(--brand-periwinkle)]/12 text-text-strong"
+                ? "text-text-strong font-semibold"
                 : "text-text-muted hover:bg-[var(--surface-elevated)] hover:text-text-body"
             }`}
           >
             <span className={`shrink-0 ${active ? "text-[var(--brand-periwinkle)]" : ""}`}>
               {item.icon}
             </span>
-            {!collapsed && (
-              <span className="truncate font-mono text-[11px] uppercase tracking-[0.08em]">
-                {item.label}
-              </span>
-            )}
+            {!collapsed && <span className="truncate text-[15px]">{item.label}</span>}
             {active && !collapsed && (
-              <span className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--brand-periwinkle)]" />
+              <motion.span
+                layoutId="nav-dot"
+                aria-hidden="true"
+                transition={{ type: "spring", duration: 0.5, bounce: 0 }}
+                className="ml-auto size-2.5 shrink-0 rounded-full bg-text-strong"
+              />
             )}
           </Link>
         );
@@ -289,7 +293,7 @@ function MobileBottomNav() {
               <Link
                 key={item.to}
                 to={item.to}
-                className={`flex flex-1 flex-col items-center justify-center gap-1 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+                className={`flex flex-1 flex-col items-center justify-center gap-1 font-mono text-xs transition-colors ${
                   active ? "text-[var(--brand-periwinkle)]" : "text-text-muted hover:text-text-body"
                 }`}
               >
@@ -300,7 +304,7 @@ function MobileBottomNav() {
           })}
           <button
             onClick={() => setMoreOpen(true)}
-            className="flex flex-1 flex-col items-center justify-center gap-1 font-mono text-[10px] uppercase tracking-wider text-text-muted hover:text-text-body"
+            className="flex flex-1 flex-col items-center justify-center gap-1 font-mono text-xs text-text-muted hover:text-text-body"
           >
             <Menu className="size-4" />
             <span>More</span>
@@ -318,7 +322,7 @@ function MobileBottomNav() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between px-5">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-text-muted">More</p>
+              <p className="font-mono text-[13px] text-text-muted">More</p>
               <button onClick={() => setMoreOpen(false)} className="text-text-muted">
                 <X className="size-4" />
               </button>
@@ -333,7 +337,7 @@ function MobileBottomNav() {
                     key={item.to}
                     to={item.to}
                     onClick={() => setMoreOpen(false)}
-                    className={`flex items-center gap-3 rounded-md px-3 py-3 font-mono text-[11px] uppercase tracking-[0.08em] ${
+                    className={`flex items-center gap-3 rounded-md px-3 py-3 font-mono text-[13px] ${
                       active
                         ? "bg-[var(--brand-periwinkle)]/10 text-[var(--brand-periwinkle)]"
                         : "text-text-body"
@@ -443,11 +447,7 @@ export function AppShell({
               ) : (
                 <ChevronLeft className="size-4 shrink-0" />
               )}
-              {!collapsed && (
-                <span className="truncate font-mono text-[11px] uppercase tracking-[0.08em]">
-                  Collapse
-                </span>
-              )}
+              {!collapsed && <span className="truncate font-mono text-[13px]">Collapse</span>}
             </button>
           </div>
         </aside>

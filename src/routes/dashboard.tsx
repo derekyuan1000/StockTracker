@@ -33,6 +33,7 @@ import {
   Area,
   Bar,
   BarChart,
+  CartesianGrid,
   Cell,
   ComposedChart,
   Line,
@@ -46,6 +47,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ACTIVE_DOT, DotBar, DotGridPattern, DotLoader, endDot } from "@/components/Dots";
 import { AppShell } from "@/components/AppShell";
 import { ChartSkeleton } from "@/components/Skeletons";
 import {
@@ -72,6 +74,14 @@ import {
   searchTicker,
   sellUnits,
 } from "@/fns/holdings";
+import {
+  CHART_TICK,
+  CHART_TOOLTIP_ITEM,
+  CHART_TOOLTIP_LABEL,
+  CHART_TOOLTIP_STYLE,
+  PALETTE,
+  getSectorColor,
+} from "@/lib/chart-theme";
 import { compute, type Bucket, type Holding } from "@stocktracker/shared";
 import { dirClass, fmtGBP, fmtGBPSigned, fmtPct } from "@/lib/format";
 
@@ -118,68 +128,8 @@ const BENCHMARKS = [
   { label: "Vanguard FTSE All-World", ticker: "VWRL.L" },
 ] as const;
 
-// Brand-aligned chart palette — periwinkle / orange / magenta / mint family.
-// DESIGN.md exact stops: periwinkle #bdbbff, orange #fc4c02, magenta #ef2cc1.
-const SECTOR_COLORS: Record<string, string> = {
-  Fund: "#bdbbff",
-  ETF: "#a78bfa",
-  MUTUALFUND: "#a78bfa",
-  Bond: "#fc4c02",
-  BOND: "#fc4c02",
-  Gilt: "#fc4c02",
-  Future: "#fb923c",
-  FUTURE: "#fb923c",
-  Technology: "#f472b6",
-  Tech: "#f472b6",
-  Pharma: "#bdbbff",
-  Banking: "#22d3ee",
-  Defence: "#818cf8",
-  Consumer: "#f87171",
-  Industrial: "#60a5fa",
-  Infrastructure: "#34d399",
-  "Financial Services": "#22d3ee",
-  Healthcare: "#4ade80",
-  Energy: "#fb923c",
-  "Real Estate": "#a3e635",
-  Utilities: "#67e8f9",
-  "Communication Services": "#c084fc",
-  "Consumer Discretionary": "#f87171",
-  "Consumer Staples": "#fda4af",
-  Materials: "#86efac",
-  Other: "#94a3b8",
-};
-
-const STOCK_PALETTE = [
-  "#bdbbff",
-  "#60a5fa",
-  "#34d399",
-  "#fc4c02",
-  "#a78bfa",
-  "#fb923c",
-  "#22d3ee",
-  "#4ade80",
-  "#f87171",
-  "#818cf8",
-  "#ef2cc1",
-  "#38bdf8",
-  "#86efac",
-  "#c084fc",
-  "#67e8f9",
-];
-
 // ─── Shared Recharts theme (brand tokens, no yellow) ─────────────────────────
-const CHART_TICK = { fill: "var(--text-muted)", fontSize: 11, fontFamily: "JetBrains Mono" };
 const CHART_GRID = "var(--hairline)";
-const CHART_TOOLTIP_STYLE: React.CSSProperties = {
-  background: "var(--surface-card)",
-  border: "1px solid var(--hairline)",
-  borderRadius: 4,
-  fontSize: 13,
-  fontFamily: "JetBrains Mono",
-  boxShadow: "none",
-};
-const CHART_TOOLTIP_LABEL: React.CSSProperties = { color: "var(--text-strong)", fontSize: 11 };
-const CHART_TOOLTIP_ITEM: React.CSSProperties = { color: "var(--text-body)" };
 const CHART_UP = "var(--up)";
 const CHART_DOWN = "var(--down)";
 
@@ -318,7 +268,7 @@ function SummaryPage() {
     return Array.from(groups, ([name, value]) => ({
       name,
       value,
-      color: SECTOR_COLORS[name] ?? "#929aa5",
+      color: getSectorColor(name),
     }));
   }, [p.rows]);
 
@@ -328,7 +278,7 @@ function SummaryPage() {
         ticker: r.ticker.replace(".L", ""),
         name: r.name,
         value: +r.marketValueGBP.toFixed(2),
-        color: STOCK_PALETTE[i % STOCK_PALETTE.length],
+        color: PALETTE[i % PALETTE.length],
       })),
     [p.rows],
   );
@@ -360,14 +310,14 @@ function SummaryPage() {
 
   const costBasis = p.cost + cashGBP;
   const lastValue = history.at(-1)?.value ?? 0;
-  const gainPct = costBasis > 0 ? (lastValue / costBasis - 1) * 100 : 0;
+  // The performance history leaves out cash, so compare it with the cost of the holdings alone.
+  const gainPct = p.cost > 0 ? (lastValue / p.cost - 1) * 100 : 0;
 
   return (
     <AppShell>
       {/* Page header */}
       <div className="mb-8">
-        <p className="eyebrow text-text-muted">Overview</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">Summary</h1>
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Summary</h1>
       </div>
 
       {/* HERO: KPI + performance chart */}
@@ -424,7 +374,7 @@ function SummaryPage() {
               {perfZoomDomain && (
                 <button
                   onClick={() => setPerfZoomDomain(null)}
-                  className="rounded px-2 py-1 text-[10px] border border-hairline text-[var(--primary)] hover:bg-canvas transition-colors"
+                  className="rounded px-2 py-1 text-xs border border-hairline text-[var(--primary)] hover:bg-canvas transition-colors"
                 >
                   ↺ Reset
                 </button>
@@ -449,7 +399,7 @@ function SummaryPage() {
                       setRange(r);
                       setPerfZoomDomain(null);
                     }}
-                    className={`rounded-xs px-2 py-1 font-mono text-xs uppercase tracking-[0.04em] tabular-nums transition-colors text-center ${
+                    className={`rounded-xs px-2 py-1 font-mono text-xs tabular-nums transition-colors text-center ${
                       range === r
                         ? "bg-[var(--primary)] text-[var(--on-primary)]"
                         : "text-text-muted hover:text-text-body"
@@ -470,7 +420,7 @@ function SummaryPage() {
             )}
             {!historyFetching && perfHistory.length === 0 && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg bg-canvas/80 backdrop-blur-sm">
-                <span className="text-2xl">📭</span>
+                <DotLoader size={40} className="opacity-40 [&_.dot-wave]:animate-none" />
                 <p className="text-sm font-medium text-text-muted">
                   No data available for this range
                 </p>
@@ -480,7 +430,7 @@ function SummaryPage() {
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={mergedHistory}
-                margin={{ top: 10, right: 0, left: 0, bottom: 0 }}
+                margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
                 onMouseMove={handlePerfMouseMove}
                 onMouseDown={handlePerfMouseDown}
                 onMouseUp={handlePerfMouseUp}
@@ -493,11 +443,13 @@ function SummaryPage() {
                 }}
               >
                 <defs>
+                  <DotGridPattern />
                   <linearGradient id="perfGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#bdbbff" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="#bdbbff" stopOpacity={0} />
+                    <stop offset="0%" stopColor="var(--text-strong)" stopOpacity={0.08} />
+                    <stop offset="100%" stopColor="var(--text-strong)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
+                <CartesianGrid stroke="none" fill="url(#dot-grid)" />
                 <XAxis
                   dataKey="ts"
                   type="number"
@@ -538,13 +490,13 @@ function SummaryPage() {
                       : "Portfolio",
                   ]}
                 />
-                {costBasis > 0 && (
+                {p.cost > 0 && (
                   <ReferenceLine
-                    y={costBasis}
+                    y={p.cost}
                     stroke="var(--down)"
                     strokeDasharray="4 4"
                     label={{
-                      value: `Cost £${(costBasis / 1000).toFixed(1)}k`,
+                      value: `Cost £${(p.cost / 1000).toFixed(1)}k`,
                       fill: "var(--down)",
                       fontSize: 10,
                       position: "insideTopLeft",
@@ -554,7 +506,9 @@ function SummaryPage() {
                 <Area
                   type="monotone"
                   dataKey="value"
-                  stroke="#bdbbff"
+                  activeDot={ACTIVE_DOT}
+                  dot={endDot(mergedHistory.length)}
+                  stroke="var(--text-strong)"
                   strokeWidth={2}
                   fill="url(#perfGrad)"
                   isAnimationActive={false}
@@ -563,7 +517,7 @@ function SummaryPage() {
                   <Line
                     type="monotone"
                     dataKey="benchValue"
-                    stroke="var(--brand-magenta)"
+                    stroke="#c98f5a"
                     strokeWidth={1.5}
                     strokeDasharray="5 3"
                     dot={false}
@@ -591,8 +545,7 @@ function SummaryPage() {
       {/* RETURNS BY PERIOD */}
       <section className="mt-8 overflow-hidden rounded-sm border border-hairline bg-surface">
         <div className="border-b border-hairline px-6 py-4">
-          <p className="eyebrow text-text-muted">Performance</p>
-          <h2 className="mt-1 text-base font-medium tracking-[-0.01em] text-text-strong">
+          <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">
             Returns by period
           </h2>
           <p className="mt-1 text-xs text-text-muted">
@@ -643,10 +596,10 @@ function SummaryPage() {
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
             {sectorData.map((s) => (
               <li key={s.name} className="flex items-center gap-2 truncate">
-                <span className="size-2 rounded-sm shrink-0" style={{ background: s.color }} />
+                <span className="size-2 rounded-full shrink-0" style={{ background: s.color }} />
                 <span className="truncate text-text-muted">{s.name}</span>
                 <span className="num ml-auto text-text-body">
                   {((s.value / p.marketValue) * 100).toFixed(1)}%
@@ -686,10 +639,10 @@ function SummaryPage() {
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+          <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
             {stockData.map((s) => (
               <li key={s.ticker} className="flex items-center gap-2 truncate">
-                <span className="size-2 shrink-0 rounded-sm" style={{ background: s.color }} />
+                <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} />
                 <span className="truncate text-text-muted">{s.name}</span>
                 <span className="num ml-auto text-text-body">
                   {p.marketValue > 0 ? ((s.value / p.marketValue) * 100).toFixed(1) : "0.0"}%
@@ -705,7 +658,7 @@ function SummaryPage() {
               <BarChart
                 data={moversData}
                 layout="vertical"
-                margin={{ top: 4, right: 12, left: 12, bottom: 0 }}
+                margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
               >
                 <XAxis type="number" hide />
                 <YAxis
@@ -724,7 +677,7 @@ function SummaryPage() {
                   cursor={{ fill: "rgba(0,0,0,0.04)" }}
                 />
                 <ReferenceLine x={0} stroke={CHART_GRID} />
-                <Bar dataKey="pct">
+                <Bar dataKey="pct" shape={DotBar}>
                   {moversData.map((m) => (
                     <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
                   ))}
@@ -740,7 +693,7 @@ function SummaryPage() {
               <BarChart
                 data={ytdMoversData}
                 layout="vertical"
-                margin={{ top: 4, right: 12, left: 12, bottom: 0 }}
+                margin={{ top: 4, right: 18, left: 12, bottom: 0 }}
               >
                 <XAxis type="number" hide />
                 <YAxis
@@ -759,7 +712,7 @@ function SummaryPage() {
                   cursor={{ fill: "rgba(0,0,0,0.04)" }}
                 />
                 <ReferenceLine x={0} stroke={CHART_GRID} />
-                <Bar dataKey="pct">
+                <Bar dataKey="pct" shape={DotBar}>
                   {ytdMoversData.map((m) => (
                     <Cell key={m.name} fill={m.pct >= 0 ? CHART_UP : CHART_DOWN} />
                   ))}
@@ -774,10 +727,7 @@ function SummaryPage() {
       <section className="mt-8 rounded-sm border border-hairline bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-6 py-4">
           <div>
-            <p className="eyebrow text-text-muted">Holdings</p>
-            <h2 className="mt-1 text-base font-medium tracking-[-0.01em] text-text-strong">
-              Positions
-            </h2>
+            <h2 className="text-lg font-semibold tracking-[-0.01em] text-text-strong">Positions</h2>
           </div>
           <div className="flex items-center gap-3">
             <AddHoldingDialog />
@@ -828,13 +778,13 @@ function SummaryPage() {
                   <TableRow
                     className={
                       g.bucket === "Fund"
-                        ? "bg-[var(--brand-periwinkle)]/[0.08] hover:bg-[var(--brand-periwinkle)]/[0.08]"
+                        ? "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                         : "bg-[var(--surface-elevated)] hover:bg-[var(--surface-elevated)]"
                     }
                   >
                     <TableCell
                       colSpan={8}
-                      className={`px-6 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] ${
+                      className={`px-6 py-2 font-mono text-[13px] font-semibold ${
                         g.bucket === "Fund"
                           ? "text-[var(--brand-periwinkle)]"
                           : "text-[var(--text-muted)]"
@@ -863,9 +813,7 @@ function SummaryPage() {
                           >
                             {r.name}
                           </Link>
-                          <span className="font-mono text-[11px] uppercase text-text-muted">
-                            {r.ticker}
-                          </span>
+                          <span className="font-mono text-[13px] text-text-muted">{r.ticker}</span>
                         </TableCell>
                         <TableNumericCell className="text-text-body">{unitsFmt}</TableNumericCell>
                         <TableNumericCell className="text-text-body">{priceFmt}</TableNumericCell>
@@ -924,8 +872,8 @@ function SummaryPage() {
             </TableBody>
             {grouped.length > 0 && (
               <TableFooter>
-                <TableRow className="border-t-2 border-[var(--brand-periwinkle)]/40">
-                  <TableCell className="pl-6 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--brand-periwinkle)]">
+                <TableRow className="border-t-2 border-hairline">
+                  <TableCell className="pl-6 font-mono text-[13px] font-semibold text-[var(--brand-periwinkle)]">
                     Total
                   </TableCell>
                   <TableCell />
@@ -1048,7 +996,7 @@ function SummaryTradeDialog({
             <button
               key={m}
               type="button"
-              className={`flex-1 cursor-pointer rounded-md py-1.5 text-sm font-semibold transition-all ${mode === m ? (m === "buy" ? "bg-[var(--up)] text-[var(--canvas-dark)]" : "bg-[var(--down)] text-white") : "text-text-muted hover:text-text-strong"}`}
+              className={`flex-1 cursor-pointer rounded-md py-1.5 text-sm font-semibold transition-all ${mode === m ? (m === "buy" ? "bg-[var(--up)] text-[var(--canvas)]" : "bg-[var(--down)] text-[var(--canvas)]") : "text-text-muted hover:text-text-strong"}`}
               onClick={() => {
                 setMode(m);
                 setError("");
@@ -1118,8 +1066,8 @@ function SummaryTradeDialog({
           <Button
             className={
               mode === "buy"
-                ? "bg-[var(--up)] text-[var(--canvas-dark)] hover:bg-[var(--up)]/90"
-                : "bg-[var(--down)] text-white hover:bg-[var(--down)]/90"
+                ? "bg-[var(--up)] text-[var(--canvas)] hover:bg-[var(--up)]/90"
+                : "bg-[var(--down)] text-[var(--canvas)] hover:bg-[var(--down)]/90"
             }
             onClick={handleSubmit}
             disabled={loading}
@@ -1317,9 +1265,7 @@ function AddHoldingDialog() {
   }
 
   const FieldLabel = ({ children }: { children: React.ReactNode }) => (
-    <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-      {children}
-    </label>
+    <label className="mb-1.5 block text-xs font-semibold text-text-muted">{children}</label>
   );
 
   return (
@@ -1338,7 +1284,7 @@ function AddHoldingDialog() {
       }}
     >
       <DialogTrigger asChild>
-        <button className="flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-active)]">
+        <button className="flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-active)]">
           <Plus className="size-3.5" />
           Add holding
         </button>
@@ -1452,7 +1398,7 @@ function AddHoldingDialog() {
                   )}
                 </button>
               </div>
-              <p className="mt-1.5 text-[11px] text-text-muted">
+              <p className="mt-1.5 text-[13px] text-text-muted">
                 {priceFetching && !priceLocked
                   ? "Fetching price from Yahoo Finance…"
                   : priceLocked
@@ -1503,7 +1449,7 @@ function KpiRow({
 }) {
   return (
     <div>
-      <div className="text-[11px] uppercase tracking-wider text-text-muted">{label}</div>
+      <div className="text-[13px] text-text-muted">{label}</div>
       <div
         className={`num mt-1 text-base font-semibold ${tone === undefined ? "text-text-body" : dirClass(tone)}`}
       >
@@ -1511,7 +1457,7 @@ function KpiRow({
       </div>
       {sub && (
         <div
-          className={`num text-[11px] ${tone === undefined ? "text-text-muted" : dirClass(tone)}`}
+          className={`num text-[13px] ${tone === undefined ? "text-text-muted" : dirClass(tone)}`}
         >
           {sub}
         </div>
@@ -1570,7 +1516,7 @@ function PeriodReturnTile({
         </div>
         {partial && (
           <div
-            className="mt-1 font-mono text-[10px] uppercase tracking-[0.08em] text-text-muted"
+            className="mt-1 font-mono text-xs text-text-muted"
             title={`Only ${data.covered} of ${data.total} holdings have price history covering ${period}.`}
           >
             {data.covered}/{data.total} holdings
@@ -1593,8 +1539,8 @@ function Card({
   return (
     <div className="rounded-sm border border-hairline bg-surface p-5">
       <div className="mb-3">
-        <p className="eyebrow text-text-muted">{title}</p>
-        {subtitle && <p className="mt-1 text-[11px] text-text-muted opacity-70">{subtitle}</p>}
+        <p className="eyebrow">{title}</p>
+        {subtitle && <p className="mt-1 text-[13px] text-text-muted">{subtitle}</p>}
       </div>
       {children}
     </div>

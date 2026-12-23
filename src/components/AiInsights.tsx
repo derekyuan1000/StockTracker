@@ -54,9 +54,7 @@ export function AiInsights() {
           <Sparkles className="size-4 text-[var(--brand-periwinkle)]" />
           Insights
         </div>
-        <span className="font-mono text-[10px] uppercase tracking-wider text-text-muted">
-          Daily tip
-        </span>
+        <span className="font-mono text-xs text-text-muted">Daily tip</span>
       </div>
 
       <div className="mt-3 text-sm leading-relaxed text-text-body">

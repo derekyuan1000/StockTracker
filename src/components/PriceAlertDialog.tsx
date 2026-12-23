@@ -78,7 +78,7 @@ export function PriceAlertDialog({
               <button
                 key={d}
                 onClick={() => setDirection(d)}
-                className={`flex-1 rounded-sm border py-1.5 font-mono text-xs uppercase tracking-wider transition-colors ${
+                className={`flex-1 rounded-sm border py-1.5 font-mono text-xs transition-colors ${
                   direction === d
                     ? "border-[var(--brand-periwinkle)] bg-[var(--brand-periwinkle)]/10 text-text-strong"
                     : "border-hairline text-text-muted hover:border-text-muted"
@@ -114,9 +114,7 @@ export function PriceAlertDialog({
 
         {tickerAlerts.length > 0 && (
           <div className="mt-4 space-y-2">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-text-muted">
-              Active alerts
-            </p>
+            <p className="font-mono text-[13px] text-text-muted">Active alerts</p>
             {tickerAlerts.map((a) => (
               <div
                 key={a.id}

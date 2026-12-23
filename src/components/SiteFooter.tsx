@@ -61,19 +61,19 @@ export function SiteFooter() {
   );
 
   return (
-    <footer className="bg-[var(--canvas-dark)] text-[var(--on-dark)]">
-      <div className="mx-auto max-w-[1200px] px-6 py-20">
+    <footer className="border-t border-hairline bg-canvas text-text-body">
+      <div className="mx-auto max-w-[1200px] px-6 pb-10 pt-14">
         {/* Upper: nav columns */}
         <div className="grid grid-cols-2 gap-x-8 gap-y-10 md:grid-cols-4">
           {columns.map((col) => (
             <div key={col.heading}>
-              <p className="eyebrow text-white/40">{col.heading}</p>
+              <p className="eyebrow">{col.heading}</p>
               <ul className="mt-4 space-y-2.5">
                 {col.links.map((l) => (
                   <li key={l.label}>
                     <Link
                       to={l.to}
-                      className="text-[15px] text-white/70 transition-colors hover:text-white"
+                      className="text-[15px] text-text-muted transition-colors hover:text-text-strong"
                     >
                       {l.label}
                     </Link>
@@ -84,7 +84,7 @@ export function SiteFooter() {
           ))}
 
           <div>
-            <p className="eyebrow text-white/40">Connect</p>
+            <p className="eyebrow">Connect</p>
             <ul className="mt-4 space-y-2.5">
               {social.map((l) => (
                 <li key={l.href}>
@@ -92,9 +92,9 @@ export function SiteFooter() {
                     href={l.href}
                     target={l.href.startsWith("mailto") ? undefined : "_blank"}
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 text-[15px] text-white/70 transition-colors hover:text-white"
+                    className="inline-flex items-center gap-2 text-[15px] text-text-muted transition-colors hover:text-text-strong"
                   >
-                    <span className="text-white/50">{l.icon}</span>
+                    <span className="text-text-muted">{l.icon}</span>
                     {l.label}
                   </a>
                 </li>
@@ -104,20 +104,20 @@ export function SiteFooter() {
         </div>
 
         {/* Legal / copyright */}
-        <div className="mt-16 flex flex-col gap-2 border-t border-white/10 pt-6 sm:flex-row sm:items-center sm:justify-between">
-          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-white/40">
+        <div className="mt-12 flex flex-col gap-2 border-t border-hairline pt-6 sm:flex-row sm:items-center sm:justify-between">
+          <p className="font-mono text-[13px] text-text-muted">
             &copy; 2026 Derek Yuan · All rights reserved
           </p>
           <div className="flex gap-4">
             <Link
               to="/privacy"
-              className="font-mono text-[11px] uppercase tracking-[0.08em] text-white/40 transition-colors hover:text-white/70"
+              className="font-mono text-[13px] text-text-muted transition-colors hover:text-text-strong"
             >
               Privacy Policy
             </Link>
             <Link
               to="/terms"
-              className="font-mono text-[11px] uppercase tracking-[0.08em] text-white/40 transition-colors hover:text-white/70"
+              className="font-mono text-[13px] text-text-muted transition-colors hover:text-text-strong"
             >
               Terms &amp; Conditions
             </Link>

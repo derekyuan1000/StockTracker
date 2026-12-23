@@ -12,6 +12,7 @@ import {
   Unlock,
   Upload,
 } from "lucide-react";
+import { TradeChip } from "@/components/TradeChip";
 import { AppShell } from "@/components/AppShell";
 import {
   addCashFlow,
@@ -242,10 +243,7 @@ function TransactionsPage() {
   return (
     <AppShell>
       <div className="mb-8">
-        <p className="eyebrow text-text-muted">Transaction History</p>
-        <h1 className="mt-2 text-4xl font-medium tracking-[-0.02em] text-text-strong">
-          Transactions
-        </h1>
+        <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Transactions</h1>
         <p className="mt-2 text-[15px] text-text-muted">
           Manage cash flow and purchase lots in one place.
         </p>
@@ -326,13 +324,6 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
     reader.readAsText(file, "utf-8");
   };
 
-  const TYPE_STYLE: Record<TradeRow["type"], { label: string; cls: string }> = {
-    buy: { label: "BUY", cls: "bg-[var(--primary)]/15 text-[var(--primary)]" },
-    sell: { label: "SELL", cls: "bg-[var(--down)]/15 text-[var(--down)]" },
-    deposit: { label: "DEPOSIT", cls: "bg-[var(--up)]/15 text-[var(--up)]" },
-    fee: { label: "FEE", cls: "bg-[var(--brand-orange)]/10 text-[var(--brand-orange)]" },
-  };
-
   return (
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
@@ -342,7 +333,7 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
           <StatCard label="Current value" value={fmtGBP(totals.value)} />
           <StatCard label="Total gain" value={fmtGBPSigned(totals.gain)} tone={totals.gain} />
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="ghost-line"
             className="border-hairline text-text-muted hover:text-text-strong"
@@ -417,19 +408,11 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
                 const isDeposit = f.type === "deposit";
                 return (
                   <TableRow key={row.key}>
-                    <TableCell className="pl-6 font-mono text-xs text-text-muted">
+                    <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">
                       {f.date}
                     </TableCell>
                     <TableCell>
-                      <span
-                        className={`inline-block rounded-sm px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] ${
-                          isDeposit
-                            ? "bg-[var(--up)]/10 text-[var(--up)]"
-                            : "bg-[var(--down)]/10 text-[var(--down)]"
-                        }`}
-                      >
-                        {f.type}
-                      </span>
+                      <TradeChip type={f.type} />
                     </TableCell>
                     <TableCell className="text-text-muted">
                       {f.note || <span className="opacity-40">—</span>}
@@ -457,28 +440,21 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
 
               // Trade row (buy / sell / deposit / fee stored in DB)
               const tx = row.t;
-              const style = TYPE_STYLE[tx.type];
               const isBuy = tx.type === "buy";
               const isSell = tx.type === "sell";
               const isStockTx = isBuy || isSell;
               return (
                 <TableRow key={row.key}>
-                  <TableCell className="pl-6 font-mono text-xs text-text-muted">
+                  <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">
                     {tx.date}
                   </TableCell>
                   <TableCell>
-                    <span
-                      className={`inline-block rounded-sm px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] ${style.cls}`}
-                    >
-                      {style.label}
-                    </span>
+                    <TradeChip type={tx.type} />
                   </TableCell>
                   <TableCell>
                     {isStockTx ? (
                       <>
-                        <span className="font-mono font-medium uppercase text-text-strong">
-                          {tx.ticker}
-                        </span>
+                        <span className="font-mono font-medium text-text-strong">{tx.ticker}</span>
                         {tx.name !== tx.ticker && (
                           <span className="ml-2 text-xs text-text-muted">{tx.name}</span>
                         )}
@@ -581,20 +557,17 @@ function CashTab({ refresh }: { refresh: () => void }) {
   return (
     <>
       <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div
-          className="rounded-sm border bg-surface p-6"
-          style={{ borderColor: cashGBP >= 0 ? "var(--up)" : "var(--down)" }}
-        >
-          <div className="text-[11px] uppercase tracking-wider text-text-muted">Available cash</div>
+        <div className="rounded-sm border border-hairline bg-surface p-6">
+          <div className="text-[13px] text-text-muted">Available cash</div>
           <div
-            className={`num mt-2 text-4xl font-medium ${cashGBP >= 0 ? "text-[var(--up)]" : "text-[var(--down)]"}`}
+            className={`num mt-2 text-4xl font-medium ${cashGBP >= 0 ? "text-text-strong" : "text-[var(--down)]"}`}
           >
             {fmtGBP(cashGBP)}
           </div>
           <Button
             size="sm"
-            variant="ghost"
-            className="mt-2 w-full justify-start border border-[var(--primary)]/30 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)]/20"
+            variant="ghost-line"
+            className="mt-4"
             onClick={() => setSetBalanceOpen(true)}
           >
             Set balance manually
@@ -602,9 +575,7 @@ function CashTab({ refresh }: { refresh: () => void }) {
         </div>
 
         <div className="rounded-sm border border-hairline bg-surface p-6">
-          <div className="text-[11px] uppercase tracking-wider text-text-muted">
-            Total deposited
-          </div>
+          <div className="text-[13px] text-text-muted">Total deposited</div>
           <div className="num mt-2 text-2xl font-semibold text-[var(--up)]">
             {fmtGBP(totalDeposited)}
           </div>
@@ -614,9 +585,7 @@ function CashTab({ refresh }: { refresh: () => void }) {
         </div>
 
         <div className="rounded-sm border border-hairline bg-surface p-6">
-          <div className="text-[11px] uppercase tracking-wider text-text-muted">
-            Total withdrawn
-          </div>
+          <div className="text-[13px] text-text-muted">Total withdrawn</div>
           <div className="num mt-2 text-2xl font-semibold text-[var(--down)]">
             {fmtGBP(totalWithdrawn)}
           </div>
@@ -641,7 +610,7 @@ function CashTab({ refresh }: { refresh: () => void }) {
 function StatCard({ label, value, tone }: { label: string; value: string; tone?: number }) {
   return (
     <div className="flex h-9 items-center gap-2 rounded-lg border border-hairline bg-surface px-3">
-      <span className="text-[10px] uppercase tracking-wider text-text-muted">{label}</span>
+      <span className="text-xs text-text-muted">{label}</span>
       <span
         className={`num text-sm font-semibold ${tone !== undefined ? dirClass(tone) : "text-text-strong"}`}
       >
@@ -755,9 +724,7 @@ function AddTransactionDialog({
   };
 
   const FieldLabel = ({ children }: { children: React.ReactNode }) => (
-    <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-      {children}
-    </label>
+    <label className="mb-1.5 block text-xs font-semibold text-text-muted">{children}</label>
   );
 
   return (
@@ -860,13 +827,13 @@ function AddTransactionDialog({
                 {priceFetching && !priceLocked ? (
                   <Loader2 className="h-4 w-4 animate-spin text-[var(--primary)]" />
                 ) : priceLocked ? (
-                  <Unlock className="h-4 w-4 text-[var(--brand-orange)]" />
+                  <Unlock className="h-4 w-4 text-[#c98f5a]" />
                 ) : (
                   <Lock className="h-4 w-4" />
                 )}
               </button>
             </div>
-            <p className="mt-1.5 text-[11px] text-text-muted">
+            <p className="mt-1.5 text-[13px] text-text-muted">
               {priceFetching && !priceLocked
                 ? "Fetching price from Yahoo Finance…"
                 : priceLocked
@@ -905,10 +872,10 @@ function AddTransactionDialog({
 // ─── Import CSV dialog ────────────────────────────────────────────────────────
 
 const KIND_STYLE: Record<CsvRow["kind"], { label: string; cls: string }> = {
-  BUY: { label: "BUY", cls: "bg-[var(--up)]/15 text-[var(--up)]" },
-  SELL: { label: "SELL", cls: "bg-[var(--down)]/15 text-[var(--down)]" },
-  DEPOSIT: { label: "DEPOSIT", cls: "bg-[var(--info)]/15 text-[var(--info)]" },
-  FEE: { label: "FEE", cls: "bg-[var(--brand-orange)]/10 text-[var(--brand-orange)]" },
+  BUY: { label: "Buy", cls: "bg-[var(--up)]/15 text-[var(--up)]" },
+  SELL: { label: "Sell", cls: "bg-[var(--down)]/15 text-[var(--down)]" },
+  DEPOSIT: { label: "Deposit", cls: "bg-[var(--info)]/15 text-[var(--info)]" },
+  FEE: { label: "Fee", cls: "bg-[#c98f5a]/10 text-[#c98f5a]" },
 };
 
 function ImportCSVDialog({
@@ -1054,7 +1021,7 @@ function ImportCSVDialog({
                       <TableRow key={i}>
                         <TableCell>
                           <span
-                            className={`rounded-sm px-1.5 py-0.5 text-[10px] font-semibold ${style.cls}`}
+                            className={`rounded-sm px-1.5 py-0.5 text-xs font-semibold ${style.cls}`}
                           >
                             {style.label}
                           </span>
@@ -1405,7 +1372,7 @@ function CashFlowDialog({
           <Button
             onClick={handleSubmit}
             disabled={isPending}
-            style={{ backgroundColor: accent, color: "var(--canvas-dark)" }}
+            style={{ backgroundColor: accent, color: "var(--canvas)" }}
           >
             {isPending ? "Saving…" : isDeposit ? "Deposit" : "Withdraw"}
           </Button>
@@ -1573,8 +1540,7 @@ function DeleteTradeDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this record?</AlertDialogTitle>
           <AlertDialogDescription className="text-text-muted">
-            Remove the{" "}
-            <span className="font-semibold text-text-strong uppercase">{target?.type}</span> of{" "}
+            Remove the <span className="font-semibold text-text-strong">{target?.type}</span> of{" "}
             <span className="font-semibold text-text-strong">{fmtGBP(target?.amountGBP ?? 0)}</span>{" "}
             on <span className="font-semibold text-text-strong">{target?.date}</span> from the
             transaction history.

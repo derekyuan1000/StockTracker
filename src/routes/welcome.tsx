@@ -58,9 +58,7 @@ function WelcomePage() {
         <div className="mx-auto max-w-md">
           <div className="mb-6 flex justify-between">
             <Logo size={26} showWordmark onDark={onDark} />
-            <span
-              className={`font-mono text-xs uppercase tracking-[0.08em] ${onDark ? "text-white/50" : "text-text-muted"}`}
-            >
+            <span className={`font-mono text-xs ${onDark ? "text-white/50" : "text-text-muted"}`}>
               Step {step} of {TOTAL_STEPS}
             </span>
           </div>
@@ -106,7 +104,7 @@ function WelcomePage() {
                     }`}
                   >
                     <p className="text-sm font-medium text-text-strong">{opt.label}</p>
-                    <p className="mt-0.5 text-[11px] text-text-muted">{opt.desc}</p>
+                    <p className="mt-0.5 text-[13px] text-text-muted">{opt.desc}</p>
                   </button>
                 ))}
               </div>

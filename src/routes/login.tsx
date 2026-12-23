@@ -314,7 +314,7 @@ function LoginPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full rounded-sm bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                  className="w-full rounded-full bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
                   {loading ? "…" : "Send reset link"}
                 </button>
@@ -405,7 +405,7 @@ function LoginPage() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full rounded-sm bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                    className="w-full rounded-full bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     {loading ? "…" : mode === "signin" ? "Sign in" : "Create account"}
                   </button>
@@ -430,7 +430,7 @@ function LoginPage() {
                       key={provider}
                       onClick={() => signInWithSocial(provider)}
                       disabled={!!socialLoading}
-                      className="group flex w-full items-center justify-center gap-3 rounded-sm border border-hairline bg-[var(--surface-elevated)] px-5 py-3 text-sm font-medium text-text-body transition-all hover:border-[var(--primary)] hover:bg-[var(--canvas)] hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-mint)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--canvas)] disabled:pointer-events-none disabled:opacity-50"
+                      className="group flex w-full items-center justify-center gap-3 rounded-sm border border-hairline bg-[var(--surface-elevated)] px-5 py-3 text-sm font-medium text-text-body transition-all hover:border-[var(--primary)] hover:bg-[var(--canvas)] hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-strong)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--canvas)] disabled:pointer-events-none disabled:opacity-50"
                     >
                       <Icon />
                       <span>{label}</span>

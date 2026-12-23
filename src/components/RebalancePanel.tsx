@@ -36,7 +36,7 @@ export function RebalancePanel({
     <div className="space-y-6">
       {buys.length > 0 && (
         <div>
-          <p className="mb-2 font-mono text-[11px] uppercase tracking-wider text-text-muted">Buy</p>
+          <p className="mb-2 font-mono text-[13px] text-text-muted">Buy</p>
           <div className="divide-y divide-hairline rounded-lg border border-hairline">
             {buys.map((x) => (
               <div key={x.ticker} className="flex items-center justify-between px-4 py-2.5 text-sm">
@@ -54,9 +54,7 @@ export function RebalancePanel({
       )}
       {sells.length > 0 && (
         <div>
-          <p className="mb-2 font-mono text-[11px] uppercase tracking-wider text-text-muted">
-            Sell
-          </p>
+          <p className="mb-2 font-mono text-[13px] text-text-muted">Sell</p>
           <div className="divide-y divide-hairline rounded-lg border border-hairline">
             {sells.map((x) => (
               <div key={x.ticker} className="flex items-center justify-between px-4 py-2.5 text-sm">

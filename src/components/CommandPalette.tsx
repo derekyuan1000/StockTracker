@@ -78,6 +78,8 @@ export function CommandPalette() {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
         setOpen((v) => !v);
+      } else if (e.key === "Escape") {
+        setOpen(false);
       }
     }
     document.addEventListener("keydown", onKey);
@@ -118,11 +120,7 @@ export function CommandPalette() {
           </Command.Empty>
 
           <Command.Group
-            heading={
-              <span className="px-2 font-mono text-[10px] uppercase tracking-widest text-text-muted">
-                Navigation
-              </span>
-            }
+            heading={<span className="px-2 font-mono text-xs text-text-muted">Navigation</span>}
           >
             {NAV_ITEMS.map((item) => (
               <Command.Item
@@ -140,11 +138,7 @@ export function CommandPalette() {
           <Command.Separator className="my-1 h-px bg-hairline" />
 
           <Command.Group
-            heading={
-              <span className="px-2 font-mono text-[10px] uppercase tracking-widest text-text-muted">
-                Actions
-              </span>
-            }
+            heading={<span className="px-2 font-mono text-xs text-text-muted">Actions</span>}
           >
             <Command.Item
               value="toggle theme dark light mode"
@@ -174,7 +168,7 @@ export function CommandPalette() {
           </Command.Group>
         </Command.List>
         <div className="border-t border-hairline px-4 py-2">
-          <p className="font-mono text-[10px] text-text-muted">
+          <p className="font-mono text-xs text-text-muted">
             <kbd className="rounded border border-hairline px-1">↑↓</kbd> navigate ·{" "}
             <kbd className="rounded border border-hairline px-1">↵</kbd> select ·{" "}
             <kbd className="rounded border border-hairline px-1">Esc</kbd> close

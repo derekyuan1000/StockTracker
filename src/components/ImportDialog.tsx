@@ -115,10 +115,7 @@ export function ImportDialog() {
                 <thead className="border-b border-hairline bg-[var(--surface-elevated)]">
                   <tr>
                     {["Date", "Ticker", "Type", "Units", "Price"].map((h) => (
-                      <th
-                        key={h}
-                        className="px-3 py-2 text-left font-mono uppercase tracking-wider text-text-muted"
-                      >
+                      <th key={h} className="px-3 py-2 text-left font-mono text-text-muted">
                         {h}
                       </th>
                     ))}

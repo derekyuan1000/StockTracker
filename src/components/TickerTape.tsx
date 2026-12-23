@@ -8,7 +8,7 @@ function TickerCell({ item, onDark }: { item: TickerItem; onDark: boolean }) {
   return (
     <span className="inline-flex shrink-0 items-center">
       <span
-        className={`font-mono text-xs font-medium uppercase tracking-[0.04em] ${
+        className={`font-mono text-xs font-medium ${
           onDark ? "text-[var(--on-dark)]" : "text-[var(--text-strong)]"
         }`}
       >
@@ -70,7 +70,10 @@ export function TickerTape({ onDark = false }: { onDark?: boolean }) {
       ) : (
         <div
           className="flex w-max"
-          style={{ animation: "ticker-scroll var(--ticker-speed, 25s) linear infinite", willChange: "transform" }}
+          style={{
+            animation: "ticker-scroll var(--ticker-speed, 25s) linear infinite",
+            willChange: "transform",
+          }}
         >
           {[...items, ...items, ...items].map((item, i) => (
             <TickerCell key={`${item.ticker}-${i}`} item={item} onDark={onDark} />

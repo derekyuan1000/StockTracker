@@ -20,7 +20,7 @@ function TermsPage() {
   return (
     <PublicShell>
       <div className="mx-auto max-w-[720px] py-8">
-        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+        <p className="font-mono text-[13px] text-[var(--text-muted)]">
           Last updated: 31 August 2026
         </p>
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-[var(--text-strong)]">
@@ -112,7 +112,7 @@ function TermsPage() {
               href="https://github.com/derekyuan1000/StockTracker/blob/master/LICENSE"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               MIT Licence
             </a>
@@ -178,17 +178,14 @@ function TermsPage() {
             If you have any questions about these Terms, please contact:{" "}
             <a
               href="mailto:contact@derekyuan.co.uk"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
+              className="text-text-strong underline-offset-2 hover:underline"
             >
               contact@derekyuan.co.uk
             </a>
           </p>
           <p className="mt-4">
             See also:{" "}
-            <Link
-              to="/privacy"
-              className="text-[var(--accent-mint)] underline-offset-2 hover:underline"
-            >
+            <Link to="/privacy" className="text-text-strong underline-offset-2 hover:underline">
               Privacy Policy
             </Link>
           </p>

@@ -1,7 +1,15 @@
+import { ACTIVE_DOT, DotGridPattern, DotLoader, endDot } from "@/components/Dots";
+import {
+  CHART_TICK,
+  CHART_TOOLTIP_ITEM,
+  CHART_TOOLTIP_LABEL,
+  CHART_TOOLTIP_STYLE,
+} from "@/lib/chart-theme";
 import { useState, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Area,
+  CartesianGrid,
   ComposedChart,
   ReferenceArea,
   ReferenceLine,
@@ -151,7 +159,7 @@ export function StockChart({
         {zoomDomain && (
           <button
             onClick={() => setZoomDomain(null)}
-            className="rounded px-2 py-1 text-[10px] border border-hairline text-[var(--primary)] hover:bg-canvas transition-colors"
+            className="rounded px-2 py-1 text-xs border border-hairline text-[var(--primary)] hover:bg-canvas transition-colors"
           >
             ↺ Reset
           </button>
@@ -162,7 +170,8 @@ export function StockChart({
       <div style={{ height }} className="cursor-crosshair">
         {isLoading ? (
           <div className="flex items-center justify-center h-full text-sm text-text-muted">
-            Loading…
+            <DotLoader />
+            <span className="sr-only">Loading chart</span>
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -175,43 +184,39 @@ export function StockChart({
               onMouseLeave={handleMouseLeave}
             >
               <defs>
+                <DotGridPattern />
                 <linearGradient id={`sg_${ticker}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#bdbbff" stopOpacity={0.35} />
-                  <stop offset="100%" stopColor="#bdbbff" stopOpacity={0} />
+                  <stop offset="0%" stopColor="var(--text-strong)" stopOpacity={0.08} />
+                  <stop offset="100%" stopColor="var(--text-strong)" stopOpacity={0} />
                 </linearGradient>
               </defs>
 
+              <CartesianGrid stroke="none" fill="url(#dot-grid)" />
               <XAxis
                 dataKey="ts"
                 type="number"
                 domain={["dataMin", "dataMax"]}
                 scale="time"
                 tickFormatter={(t) => formatTick(t, range)}
-                tick={{ fill: "#707a8a", fontSize: 11, fontFamily: "JetBrains Mono" }}
-                axisLine={{ stroke: "#2b3139" }}
+                tick={CHART_TICK}
+                axisLine={{ stroke: "var(--hairline)" }}
                 tickLine={false}
                 minTickGap={48}
               />
               <YAxis
                 domain={[numYMin, numYMax]}
-                tick={{ fill: "#707a8a", fontSize: 11, fontFamily: "JetBrains Mono" }}
+                tick={CHART_TICK}
                 axisLine={false}
                 tickLine={false}
+                tickFormatter={(v: number) => fmtNum(v, dp)}
                 width={56}
               />
 
               <Tooltip
-                cursor={{ stroke: "#38bdf8", strokeWidth: 1, strokeDasharray: "3 3" }}
-                contentStyle={{
-                  background: "#0f1923",
-                  border: "1px solid #38bdf8",
-                  borderRadius: 8,
-                  fontSize: 12,
-                  fontFamily: "JetBrains Mono",
-                  boxShadow: "0 4px 20px rgba(0,0,0,0.5)",
-                }}
-                labelStyle={{ color: "#38bdf8", fontSize: 11 }}
-                itemStyle={{ color: "#e2e8f0" }}
+                cursor={{ stroke: "var(--text-muted)", strokeWidth: 1, strokeDasharray: "3 3" }}
+                contentStyle={CHART_TOOLTIP_STYLE}
+                labelStyle={CHART_TOOLTIP_LABEL}
+                itemStyle={CHART_TOOLTIP_ITEM}
                 labelFormatter={(t) => formatLabel(t as number, range)}
                 formatter={(v: number) => [fmtNum(v, dp), "Price"]}
               />
@@ -219,10 +224,11 @@ export function StockChart({
               <Area
                 type="monotone"
                 dataKey="close"
-                stroke="#bdbbff"
+                stroke="var(--text-strong)"
                 fill={`url(#sg_${ticker})`}
                 strokeWidth={2}
-                dot={false}
+                dot={endDot(history.length)}
+                activeDot={ACTIVE_DOT}
                 isAnimationActive={false}
               />
 
@@ -231,9 +237,9 @@ export function StockChart({
                 <ReferenceArea
                   y1={analyst.targetLow}
                   y2={analyst.targetHigh}
-                  fill="#3b82f6"
+                  fill="#7fa3b5"
                   fillOpacity={0.08}
-                  stroke="#3b82f6"
+                  stroke="#7fa3b5"
                   strokeOpacity={0.25}
                   strokeDasharray="3 3"
                 />
@@ -241,12 +247,12 @@ export function StockChart({
               {avgBuyP != null && avgBuyP > 0 && (
                 <ReferenceLine
                   y={avgBuyP}
-                  stroke="#fc4c02"
+                  stroke="#c98f5a"
                   strokeDasharray="4 4"
                   label={{
                     value: `Buy ${avgBuyP.toFixed(dp)}`,
-                    fill: "#bdbbff",
-                    fontSize: 10,
+                    fill: "var(--text-muted)",
+                    fontSize: 12,
                     position: "insideTopRight",
                   }}
                 />
@@ -254,12 +260,12 @@ export function StockChart({
               {targetP != null && targetP > 0 && (
                 <ReferenceLine
                   y={targetP}
-                  stroke="#3b82f6"
+                  stroke="#7fa3b5"
                   strokeDasharray="4 4"
                   label={{
                     value: `Target ${targetP.toFixed(dp)}`,
-                    fill: "#3b82f6",
-                    fontSize: 10,
+                    fill: "var(--text-muted)",
+                    fontSize: 12,
                     position: "insideBottomRight",
                   }}
                 />
@@ -270,9 +276,9 @@ export function StockChart({
                 <ReferenceArea
                   x1={Math.min(refLeft!, refRight!)}
                   x2={Math.max(refLeft!, refRight!)}
-                  fill="#929aa5"
+                  fill="var(--text-muted)"
                   fillOpacity={0.12}
-                  stroke="#929aa5"
+                  stroke="var(--text-muted)"
                   strokeOpacity={0.4}
                   strokeWidth={1}
                 />
