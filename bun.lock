@@ -6,6 +6,7 @@
       "name": "tanstack_start_ts",
       "dependencies": {
         "@anthropic-ai/sdk": "^0.110.0",
+        "@better-auth/core": "1.6.26",
         "@better-auth/drizzle-adapter": "^1.6.23",
         "@better-auth/expo": "^1.0.0",
         "@better-auth/oauth-provider": "1.6.26",
@@ -21,7 +22,7 @@
         "@tanstack/react-start": "^1.170.1",
         "@tanstack/router-plugin": "^1.170.1",
         "@types/papaparse": "^5.5.2",
-        "better-auth": "^1.6.23",
+        "better-auth": "~1.6.26",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "cmdk": "^1.1.1",
