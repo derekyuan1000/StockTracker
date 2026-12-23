@@ -7,6 +7,7 @@ import {
   Download,
   Loader2,
   Lock,
+  Pencil,
   PlusCircle,
   Trash2,
   Unlock,
@@ -16,11 +17,15 @@ import { TradeChip } from "@/components/TradeChip";
 import { AppShell } from "@/components/AppShell";
 import { AddHoldingDialog } from "@/components/HoldingDialogs";
 import {
+  DeletePurchaseDialog,
+  EditPurchaseDialog,
+  type Purchase,
+} from "@/components/PurchaseDialogs";
+import {
   addCashFlow,
   addHolding,
   addTrade,
   deleteCashFlow,
-  deleteLot,
   deleteTrade,
   getCashFlows,
   getPriceForDate,
@@ -30,7 +35,6 @@ import {
   sellUnits,
   setCashBalance,
   updateCash,
-  updateLot,
 } from "@/fns/holdings";
 import {
   dirClass,
@@ -291,6 +295,8 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
   });
 
   const [deleteTradeTarget, setDeleteTradeTarget] = useState<TradeRow | null>(null);
+  const [editTarget, setEditTarget] = useState<Purchase | null>(null);
+  const [deletePurchaseTarget, setDeletePurchaseTarget] = useState<Purchase | null>(null);
   const [deleteFlowTarget, setDeleteFlowTarget] = useState<Flow | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addCashOpen, setAddCashOpen] = useState(false);
@@ -456,6 +462,9 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
               const isBuy = tx.type === "buy";
               const isSell = tx.type === "sell";
               const isStockTx = isBuy || isSell;
+              const { purchaseId } = tx;
+              const currency = tx.currency ?? tradeCurrency(tx);
+              const purchase: Purchase | null = purchaseId ? { ...tx, purchaseId, currency } : null;
               return (
                 <TableRow key={row.key}>
                   <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">
@@ -482,7 +491,7 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
                     {isStockTx ? fmtNum(tx.units, 2) : "—"}
                   </TableNumericCell>
                   <TableNumericCell className={isStockTx ? "" : "text-text-muted"}>
-                    {isStockTx ? fmtPrice(tx.price, tradeCurrency(tx)) : "—"}
+                    {isStockTx ? fmtPrice(tx.price, currency) : "—"}
                   </TableNumericCell>
                   <TableNumericCell
                     className={`font-medium ${isSell ? "text-[var(--up)]" : isBuy ? "" : tx.type === "deposit" ? "text-[var(--up)]" : "text-[var(--down)]"}`}
@@ -491,14 +500,28 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
                     {fmtGBP(tx.amountGBP)}
                   </TableNumericCell>
                   <TableCell className="pr-4 text-right">
-                    <button
-                      aria-label="Delete entry"
-                      title="Delete"
-                      className="ml-auto flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--down)]"
-                      onClick={() => setDeleteTradeTarget(tx)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center justify-end">
+                      {purchase && (
+                        <button
+                          aria-label={`Edit ${tx.name} purchase`}
+                          title="Edit"
+                          className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-text-strong"
+                          onClick={() => setEditTarget(purchase)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        aria-label="Delete entry"
+                        title="Delete"
+                        className="flex size-9 cursor-pointer items-center justify-center rounded-full text-text-muted transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--down)]"
+                        onClick={() =>
+                          purchase ? setDeletePurchaseTarget(purchase) : setDeleteTradeTarget(tx)
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </TableCell>
                 </TableRow>
               );
@@ -563,6 +586,11 @@ function TransactionsTab({ refresh }: { refresh: () => void }) {
         target={deleteFlowTarget}
         onClose={() => setDeleteFlowTarget(null)}
         onDeleted={refresh}
+      />
+      <EditPurchaseDialog target={editTarget} onClose={() => setEditTarget(null)} />
+      <DeletePurchaseDialog
+        target={deletePurchaseTarget}
+        onClose={() => setDeletePurchaseTarget(null)}
       />
       <DeleteTradeDialog
         target={deleteTradeTarget}
@@ -859,171 +887,6 @@ function ImportCSVDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-// ─── Edit lot dialog ──────────────────────────────────────────────────────────
-
-function EditLotDialog({
-  target,
-  onClose,
-  onSuccess,
-}: {
-  target: Tx | null;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [units, setUnits] = useState("");
-  const [price, setPrice] = useState("");
-  const [date, setDate] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (target) {
-      setUnits(String(target.units));
-      setPrice(target.buyPrice.toFixed(2));
-      setDate(target.dateBought);
-      setError("");
-    }
-  }, [target?.id]);
-
-  const handleSubmit = async () => {
-    const u = parseFloat(units);
-    const p = parseFloat(price);
-    if (!u || u <= 0 || !p || p <= 0 || !date) {
-      setError("Please fill in all fields with valid values.");
-      return;
-    }
-    setLoading(true);
-    setError("");
-    try {
-      await updateLot({ data: { id: target!.id, units: u, price: p, date } });
-      onSuccess();
-      onClose();
-    } catch {
-      setError("Failed to update. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm border-hairline bg-[var(--surface-card)] text-text-strong">
-        <DialogHeader>
-          <DialogTitle>
-            <span className="font-mono">{target?.ticker}</span>
-            <span className="ml-2 text-sm font-normal text-text-muted">{target?.name}</span>
-          </DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Units</label>
-            <Input
-              type="number"
-              min="0"
-              step="any"
-              value={units}
-              onChange={(e) => setUnits(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">
-              Buy price (pence)
-            </label>
-            <Input
-              type="number"
-              min="0"
-              step="any"
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-muted">Date bought</label>
-            <Input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="border-hairline bg-canvas text-text-strong"
-            />
-          </div>
-          {error && <p className="text-xs text-[var(--down)]">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" className="text-text-muted" onClick={onClose} disabled={loading}>
-            Cancel
-          </Button>
-          <Button onClick={handleSubmit} disabled={loading}>
-            {loading ? "Saving…" : "Save changes"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ─── Delete lot dialog ────────────────────────────────────────────────────────
-
-function DeleteLotDialog({
-  target,
-  onClose,
-  onDeleted,
-}: {
-  target: Tx | null;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const [loading, setLoading] = useState(false);
-
-  const handleDelete = async () => {
-    if (!target) return;
-    setLoading(true);
-    try {
-      await deleteLot({ data: { id: target.id } });
-      onDeleted();
-      onClose();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <AlertDialog open={!!target} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="border-hairline bg-[var(--surface-card)] text-text-strong">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this lot?</AlertDialogTitle>
-          <AlertDialogDescription className="leading-relaxed text-text-muted">
-            <span className="font-semibold text-text-strong">
-              {target ? fmtNum(target.units, 2) : ""} units
-            </span>{" "}
-            of <span className="font-semibold text-text-strong">{target?.ticker}</span> bought on{" "}
-            <span className="font-semibold text-text-strong">{target?.dateBought}</span> for{" "}
-            <span className="font-semibold text-text-strong">
-              {target ? fmtGBP(target.costGBP) : ""}
-            </span>
-            .
-            <br />
-            <br />
-            If this is the last lot for this holding, the holding will also be removed.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel
-            onClick={onClose}
-            className="border-hairline bg-transparent text-text-muted hover:bg-canvas sm:mt-0"
-          >
-            Cancel
-          </AlertDialogCancel>
-          <Button variant="destructive" onClick={handleDelete} disabled={loading}>
-            {loading ? "Deleting…" : "Delete lot"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 
@@ -1341,7 +1204,9 @@ function DeleteTradeDialog({
             <span className="font-semibold text-text-strong">
               {target ? fmtDate(target.date) : ""}
             </span>{" "}
-            from this list. Your holdings and cash stay as they are.
+            from this list. Your holdings and cash stay as they are
+            {target?.type === "buy" && ", because some or all of it has been sold or removed since"}
+            .
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

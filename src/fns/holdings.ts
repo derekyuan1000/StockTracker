@@ -4,8 +4,10 @@ import { z } from "zod";
 import { db } from "@/server/db/client";
 import { cashFlows, holdings, lots, portfolioMeta, quoteCache, trades } from "@/server/db/schema";
 import { authMiddleware } from "@/fns/_middleware";
+import * as edits from "@/server/mcp/edits";
 import * as portfolioService from "@/server/services/portfolio";
 import {
+  fetchCloseOn,
   fetchEarnings,
   fetchFundamentals,
   fetchHistory,
@@ -202,12 +204,7 @@ export const addHolding = createServerFn({ method: "POST" })
     let buyPrice = price;
     if (!buyPrice) {
       try {
-        const history = await fetchHistory(ticker, "1Y");
-        const target = new Date(dateBought).getTime();
-        const bar = history.reduce((best, b) =>
-          Math.abs(b.ts - target) < Math.abs(best.ts - target) ? b : best,
-        );
-        buyPrice = bar.close || (await fetchQuote(ticker)).lastPrice;
+        buyPrice = (await fetchCloseOn(ticker, dateBought)) ?? 0;
       } catch {
         buyPrice = 0;
       }
@@ -373,18 +370,66 @@ export const sellUnits = createServerFn({ method: "POST" })
     return { closed: data.units >= totalUnits };
   });
 
-// ─── deleteHolding ───────────────────────────────────────────────────────────
+// ─── Fixing mistakes ─────────────────────────────────────────────────────────
 
-export const deleteHolding = createServerFn({ method: "POST" })
+const AT_FAULT = { problem: "That didn't save. Please try again.", changeId: null };
+
+/** Runs an edit that can be undone. Gives back a reason when it can't be done. */
+async function edit(run: () => Promise<{ changeId: number }>) {
+  try {
+    return { problem: null, changeId: (await run()).changeId };
+  } catch (e) {
+    if (e instanceof edits.EditError) return { problem: e.message, changeId: null };
+    console.error("[edit]", e);
+    return AT_FAULT;
+  }
+}
+
+export const getHoldingCost = createServerFn()
   .middleware([authMiddleware])
   .validator((raw: unknown) => z.object({ ticker: z.string().min(1).max(20) }).parse(raw))
-  .handler(async ({ data, context }) => {
-    const { userId } = context;
-    // lots cascade-delete via FK onDelete:'cascade'
-    await db
-      .delete(holdings)
-      .where(and(eq(holdings.userId, userId), eq(holdings.ticker, data.ticker)));
-  });
+  .handler(({ data, context }) => edits.holdingCost(context.userId, data.ticker));
+
+export const removeHolding = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((raw: unknown) =>
+    z.object({ ticker: z.string().min(1).max(20), returnToCashBalance: z.boolean() }).parse(raw),
+  )
+  .handler(({ data, context }) =>
+    edit(() => edits.removeHolding({ userId: context.userId, appName: edits.ON_SITE }, data)),
+  );
+
+export const removePurchase = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((raw: unknown) =>
+    z
+      .object({ purchaseId: z.number().int().positive(), returnToCashBalance: z.boolean() })
+      .parse(raw),
+  )
+  .handler(({ data, context }) =>
+    edit(() => edits.removePurchase({ userId: context.userId, appName: edits.ON_SITE }, data)),
+  );
+
+export const correctPurchase = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((raw: unknown) =>
+    z
+      .object({
+        purchaseId: z.number().int().positive(),
+        units: z.number().positive().finite().optional(),
+        price: z.number().positive().finite().optional(),
+        priceCurrency: z.string().max(5).optional(),
+        date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional(),
+        adjustCashBalance: z.boolean(),
+      })
+      .parse(raw),
+  )
+  .handler(({ data, context }) =>
+    edit(() => edits.correctPurchase({ userId: context.userId, appName: edits.ON_SITE }, data)),
+  );
 
 // ─── getTransactions ─────────────────────────────────────────────────────────
 
@@ -434,54 +479,6 @@ export const getTransactions = createServerFn()
         gainPct: costGBP > 0 ? (gainGBP / costGBP) * 100 : 0,
       };
     });
-  });
-
-// ─── updateLot ───────────────────────────────────────────────────────────────
-
-export const updateLot = createServerFn({ method: "POST" })
-  .middleware([authMiddleware])
-  .validator((raw: unknown) =>
-    z
-      .object({
-        id: z.number(),
-        units: z.number().positive(),
-        price: z.number().positive(),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      })
-      .parse(raw),
-  )
-  .handler(async ({ data, context }) => {
-    const { userId } = context;
-    await db
-      .update(lots)
-      .set({ units: data.units, buyPrice: data.price, dateBought: data.date })
-      .where(and(eq(lots.id, data.id), eq(lots.userId, userId)));
-  });
-
-// ─── deleteLot ───────────────────────────────────────────────────────────────
-
-export const deleteLot = createServerFn({ method: "POST" })
-  .middleware([authMiddleware])
-  .validator((raw: unknown) => z.object({ id: z.number() }).parse(raw))
-  .handler(async ({ data, context }) => {
-    const { userId } = context;
-    const [lot] = await db
-      .select()
-      .from(lots)
-      .where(and(eq(lots.id, data.id), eq(lots.userId, userId)))
-      .limit(1);
-    if (!lot) return;
-    await db.delete(lots).where(and(eq(lots.id, data.id), eq(lots.userId, userId)));
-    const [remaining] = await db
-      .select()
-      .from(lots)
-      .where(and(eq(lots.userId, userId), eq(lots.ticker, lot.ticker)))
-      .limit(1);
-    if (!remaining) {
-      await db
-        .delete(holdings)
-        .where(and(eq(holdings.userId, userId), eq(holdings.ticker, lot.ticker)));
-    }
   });
 
 // ─── updateCash ──────────────────────────────────────────────────────────────
@@ -772,22 +769,40 @@ export const getTrades = createServerFn()
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const { userId } = context;
-    const [tradeRows, holdingRows] = await Promise.all([
+    const [tradeRows, holdingRows, lotRows] = await Promise.all([
       db
         .select()
         .from(trades)
         .where(eq(trades.userId, userId))
         .orderBy(desc(trades.date), desc(trades.createdAt)),
       db
-        .select({ ticker: holdings.ticker, name: holdings.name })
+        .select({ ticker: holdings.ticker, name: holdings.name, currency: holdings.currency })
         .from(holdings)
         .where(eq(holdings.userId, userId)),
+      db.select().from(lots).where(eq(lots.userId, userId)),
     ]);
-    const nameMap = new Map(holdingRows.map((h) => [h.ticker, h.name]));
-    return tradeRows.map((t) => ({
-      ...t,
-      name: t.name || nameMap.get(t.ticker) || t.ticker,
-    }));
+    const byTicker = new Map(holdingRows.map((h) => [h.ticker, h]));
+    const unmatched = [...lotRows].sort((a, b) => b.id - a.id);
+    return tradeRows.map((t) => {
+      // The purchase this line recorded, if none of it has been sold since.
+      const at =
+        t.type === "buy"
+          ? unmatched.findIndex(
+              (l) =>
+                l.ticker === t.ticker &&
+                l.dateBought === t.date &&
+                l.units === t.units &&
+                l.buyPrice === t.price,
+            )
+          : -1;
+      const holding = byTicker.get(t.ticker);
+      return {
+        ...t,
+        name: t.name || holding?.name || t.ticker,
+        purchaseId: at >= 0 ? unmatched.splice(at, 1)[0].id : null,
+        currency: holding?.currency ?? null,
+      };
+    });
   });
 
 export const addTrade = createServerFn({ method: "POST" })
@@ -841,20 +856,13 @@ export const getPriceForDate = createServerFn()
   )
   .handler(async ({ data }) => {
     try {
-      const [history, quote] = await Promise.all([
-        fetchHistory(data.ticker, "All" as HistoryRange).catch(() => []),
+      const [close, quote] = await Promise.all([
+        fetchCloseOn(data.ticker, data.date).catch(() => null),
         fetchQuote(data.ticker).catch(() => null),
       ]);
       const currency = quote?.currency ?? "GBp";
       const rate = await getFxRate(currency);
-      if (history.length > 0) {
-        const target = new Date(data.date).getTime();
-        const bar = history.reduce((best, b) =>
-          Math.abs(b.ts - target) < Math.abs(best.ts - target) ? b : best,
-        );
-        if (bar.close > 0) return { price: bar.close, currency, rate };
-      }
-      return { price: quote?.lastPrice ?? 0, currency, rate };
+      return { price: close ?? 0, currency, rate };
     } catch {
       return { price: 0, currency: "GBp", rate: 1 / 100 };
     }

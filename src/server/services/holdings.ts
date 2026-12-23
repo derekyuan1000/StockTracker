@@ -1,7 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { holdings, lots, trades } from "@/server/db/schema";
-import { fetchFundamentals, fetchHistory, fetchQuote } from "@/server/market/yahoo";
+import { fetchFundamentals, fetchCloseOn, fetchQuote } from "@/server/market/yahoo";
 import { getFxRate } from "@/server/market/fx";
 import { adjustCash } from "./portfolio";
 
@@ -59,12 +59,7 @@ export async function addHolding(
   let buyPrice = price;
   if (!buyPrice) {
     try {
-      const history = await fetchHistory(ticker, "1Y");
-      const target = new Date(dateBought).getTime();
-      const bar = history.reduce((best, b) =>
-        Math.abs(b.ts - target) < Math.abs(best.ts - target) ? b : best,
-      );
-      buyPrice = bar.close || (await fetchQuote(ticker)).lastPrice;
+      buyPrice = (await fetchCloseOn(ticker, dateBought)) ?? 0;
     } catch {
       buyPrice = 0;
     }

@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
+import { HoldingNotes } from "@/components/HoldingNotes";
 import { StockChart } from "@/components/StockChart";
 import {
   clearFundamentalsCache,
@@ -264,6 +265,10 @@ function FundamentalsPage() {
           <PositionSummaryCard row={positionRow} allocActual={positionRow.allocActual} />
         </section>
       )}
+
+      <section className="mb-6">
+        <HoldingNotes key={h.ticker} ticker={h.ticker} thesis={h.thesis} bearCase={h.bearCase} />
+      </section>
 
       {/* ── Chart + valuation sidebar ── */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
