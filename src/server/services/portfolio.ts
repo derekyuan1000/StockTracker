@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { holdings, lots, portfolioMeta, quoteCache } from "@/server/db/schema";
 import {
@@ -12,23 +12,36 @@ import { getFxRate, getFxRates } from "@/server/market/fx";
 import type { HistoryRange } from "@/server/market/types";
 import type { Holding } from "@stocktracker/shared";
 
+// ─── Cash and realised gain ──────────────────────────────────────────────────
+
+/**
+ * Moves the running totals by an amount. The sum happens inside the database, so two trades
+ * saved at the same moment can't overwrite each other. (Older databases have no unique index
+ * on user_id, so this can't be an upsert.)
+ */
+export function cashStatements(userId: string, cash: number, realised: number) {
+  return [
+    db.run(
+      sql`INSERT INTO portfolio_meta (user_id, cash_gbp, realised_gl)
+          SELECT ${userId}, 0, 0
+          WHERE NOT EXISTS (SELECT 1 FROM portfolio_meta WHERE user_id = ${userId})`,
+    ),
+    db
+      .update(portfolioMeta)
+      .set({
+        cashGBP: sql`${portfolioMeta.cashGBP} + ${cash}`,
+        realisedGL: sql`${portfolioMeta.realisedGL} + ${realised}`,
+      })
+      .where(eq(portfolioMeta.userId, userId)),
+  ] as const;
+}
+
 // ─── adjustCash helper ────────────────────────────────────────────────────────
 
 export async function adjustCash(userId: string, delta: number, realised = 0) {
   if (!isFinite(delta) || !isFinite(realised) || (delta === 0 && realised === 0)) return;
-  const [meta] = await db
-    .select()
-    .from(portfolioMeta)
-    .where(eq(portfolioMeta.userId, userId))
-    .limit(1);
-  if (meta) {
-    await db
-      .update(portfolioMeta)
-      .set({ cashGBP: meta.cashGBP + delta, realisedGL: meta.realisedGL + realised })
-      .where(eq(portfolioMeta.userId, userId));
-  } else {
-    await db.insert(portfolioMeta).values({ userId, cashGBP: delta, realisedGL: realised });
-  }
+  const [first, second] = cashStatements(userId, delta, realised);
+  await db.batch([first, second]);
 }
 
 // ─── getPortfolio ─────────────────────────────────────────────────────────────

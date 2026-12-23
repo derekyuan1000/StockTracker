@@ -20,6 +20,20 @@ export const Route = createFileRoute("/connect")({
   component: ConnectPage,
 });
 
+const CHOICES = [
+  {
+    edit: false,
+    title: "Only look",
+    detail: "It can answer questions, but it can’t change anything.",
+  },
+  {
+    edit: true,
+    title: "Look and make changes",
+    detail:
+      "It can also record and fix trades, cash and notes. You can undo any of it in Settings. It can’t place real trades.",
+  },
+];
+
 function hostOf(address: string | null) {
   try {
     const url = new URL(address ?? "");
@@ -37,6 +51,9 @@ function ConnectPage() {
   const clientId = params.get("client_id") ?? "";
   const host = hostOf(params.get("redirect_uri"));
   const { data: session } = useSession();
+  const scopes = (params.get("scope") ?? "").split(" ").filter(Boolean);
+  const asksToEdit = scopes.includes("portfolio:write");
+  const [canEdit, setCanEdit] = useState(false);
   const [busy, setBusy] = useState<"yes" | "no" | null>(null);
   const [error, setError] = useState(false);
 
@@ -54,7 +71,13 @@ function ConnectPage() {
       const res = await fetch("/api/auth/oauth2/consent", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ accept, oauth_query: request }),
+        body: JSON.stringify({
+          accept,
+          oauth_query: request,
+          ...(accept && asksToEdit && !canEdit
+            ? { scope: scopes.filter((s) => s !== "portfolio:write").join(" ") }
+            : {}),
+        }),
       });
       const body = await res.json();
       const to = body?.url ?? body?.redirect_uri;
@@ -97,16 +120,49 @@ function ConnectPage() {
               if that&rsquo;s where you came from.
             </p>
 
-            <ul className="mt-6 space-y-3 border-y border-hairline py-5 text-[15px] text-text-body">
-              <li className="flex gap-3">
-                <span className="mt-2 size-2 shrink-0 rounded-full bg-text-strong" />
-                It can see what you own, your trades, your cash and what it&rsquo;s all worth.
-              </li>
-              <li className="flex gap-3">
-                <span className="mt-2 size-2 shrink-0 rounded-full border-[1.5px] border-text-strong" />
-                It can&rsquo;t add, sell or change anything.
-              </li>
-            </ul>
+            <p className="mt-6 text-[15px] text-text-body">
+              It will see what you own, your trades, your cash, your notes and what it&rsquo;s all
+              worth.
+            </p>
+            {asksToEdit && (
+              <fieldset className="mt-5" disabled={!!busy}>
+                <legend className="mb-2 text-[13px] font-medium text-text-body">
+                  What can it do with them?
+                </legend>
+                <div className="space-y-2">
+                  {CHOICES.map((c) => (
+                    <label
+                      key={String(c.edit)}
+                      className={`flex cursor-pointer gap-3 rounded-sm border px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--primary)] ${
+                        canEdit === c.edit
+                          ? "border-[var(--primary)] bg-[var(--surface-elevated)]"
+                          : "border-hairline hover:bg-[var(--surface-elevated)]"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="access"
+                        className="sr-only"
+                        checked={canEdit === c.edit}
+                        onChange={() => setCanEdit(c.edit)}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={`mt-1.5 size-2.5 shrink-0 rounded-full border-[1.5px] border-text-strong ${canEdit === c.edit ? "bg-text-strong" : ""}`}
+                      />
+                      <span>
+                        <span className="block text-[15px] font-medium text-text-strong">
+                          {c.title}
+                        </span>
+                        <span className="mt-0.5 block text-[13px] leading-relaxed text-text-muted">
+                          {c.detail}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
             <p className="mt-5 text-[13px] leading-relaxed text-text-muted">
               What it reads goes to that company and follows their privacy policy, not ours. You can
               disconnect it in Settings.

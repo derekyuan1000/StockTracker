@@ -2,6 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { authMiddleware } from "@/fns/_middleware";
+import { EditError, recentChanges, undoChange } from "@/server/mcp/edits";
+import { MCP_WRITE_SCOPE } from "@/server/mcp/scope";
 import { db } from "@/server/db/client";
 import {
   oauthAccessToken,
@@ -32,6 +34,7 @@ export const getConnections = createServerFn()
       .select({
         clientId: oauthConsent.clientId,
         name: oauthClient.name,
+        scopes: oauthConsent.scopes,
         since: oauthConsent.createdAt,
       })
       .from(oauthConsent)
@@ -41,6 +44,7 @@ export const getConnections = createServerFn()
     return rows.map((r) => ({
       clientId: r.clientId,
       name: r.name?.trim().slice(0, 60) || "Unnamed app",
+      canEdit: r.scopes.includes(MCP_WRITE_SCOPE),
       since: r.since ? r.since.toISOString().slice(0, 10) : null,
     }));
   });
@@ -54,5 +58,23 @@ export const disconnectApp = createServerFn({ method: "POST" })
       await db
         .delete(table)
         .where(and(eq(table.userId, context.userId), eq(table.clientId, data.clientId)));
+    }
+  });
+
+export const getAppChanges = createServerFn()
+  .middleware([authMiddleware])
+  .handler(({ context }) => recentChanges(context.userId, 10));
+
+/** Returns a reason when it can't be undone, rather than failing. */
+export const undoAppChange = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((raw: unknown) => z.object({ changeId: z.number().int().positive() }).parse(raw))
+  .handler(async ({ data, context }) => {
+    try {
+      await undoChange({ userId: context.userId, appName: "You" }, data.changeId);
+      return { problem: null };
+    } catch (e) {
+      if (e instanceof EditError) return { problem: e.message };
+      throw e;
     }
   });
