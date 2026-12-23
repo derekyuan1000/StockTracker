@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AnalysisRouteImport } from './routes/analysis'
 import { Route as CashRouteImport } from './routes/cash'
 import { Route as CommunityRouteImport } from './routes/community'
+import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as FundamentalsRouteImport } from './routes/fundamentals'
 import { Route as HoldingsRouteImport } from './routes/holdings'
@@ -46,6 +47,11 @@ const CashRoute = CashRouteImport.update({
 const CommunityRoute = CommunityRouteImport.update({
   id: '/community',
   path: '/community',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConnectRoute = ConnectRouteImport.update({
+  id: '/connect',
+  path: '/connect',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardRoute = DashboardRouteImport.update({
@@ -124,6 +130,7 @@ export interface FileRoutesByFullPath {
   '/analysis': typeof AnalysisRoute
   '/cash': typeof CashRoute
   '/community': typeof CommunityRoute
+  '/connect': typeof ConnectRoute
   '/dashboard': typeof DashboardRoute
   '/fundamentals': typeof FundamentalsRoute
   '/holdings': typeof HoldingsRoute
@@ -144,6 +151,7 @@ export interface FileRoutesByTo {
   '/analysis': typeof AnalysisRoute
   '/cash': typeof CashRoute
   '/community': typeof CommunityRoute
+  '/connect': typeof ConnectRoute
   '/dashboard': typeof DashboardRoute
   '/fundamentals': typeof FundamentalsRoute
   '/holdings': typeof HoldingsRoute
@@ -165,6 +173,7 @@ export interface FileRoutesById {
   '/analysis': typeof AnalysisRoute
   '/cash': typeof CashRoute
   '/community': typeof CommunityRoute
+  '/connect': typeof ConnectRoute
   '/dashboard': typeof DashboardRoute
   '/fundamentals': typeof FundamentalsRoute
   '/holdings': typeof HoldingsRoute
@@ -187,6 +196,7 @@ export interface FileRouteTypes {
     | '/analysis'
     | '/cash'
     | '/community'
+    | '/connect'
     | '/dashboard'
     | '/fundamentals'
     | '/holdings'
@@ -207,6 +217,7 @@ export interface FileRouteTypes {
     | '/analysis'
     | '/cash'
     | '/community'
+    | '/connect'
     | '/dashboard'
     | '/fundamentals'
     | '/holdings'
@@ -227,6 +238,7 @@ export interface FileRouteTypes {
     | '/analysis'
     | '/cash'
     | '/community'
+    | '/connect'
     | '/dashboard'
     | '/fundamentals'
     | '/holdings'
@@ -248,6 +260,7 @@ export interface RootRouteChildren {
   AnalysisRoute: typeof AnalysisRoute
   CashRoute: typeof CashRoute
   CommunityRoute: typeof CommunityRoute
+  ConnectRoute: typeof ConnectRoute
   DashboardRoute: typeof DashboardRoute
   FundamentalsRoute: typeof FundamentalsRoute
   HoldingsRoute: typeof HoldingsRoute
@@ -292,6 +305,13 @@ declare module '@tanstack/react-router' {
       path: '/community'
       fullPath: '/community'
       preLoaderRoute: typeof CommunityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/connect': {
+      id: '/connect'
+      path: '/connect'
+      fullPath: '/connect'
+      preLoaderRoute: typeof ConnectRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard': {
@@ -400,6 +420,7 @@ const rootRouteChildren: RootRouteChildren = {
   AnalysisRoute: AnalysisRoute,
   CashRoute: CashRoute,
   CommunityRoute: CommunityRoute,
+  ConnectRoute: ConnectRoute,
   DashboardRoute: DashboardRoute,
   FundamentalsRoute: FundamentalsRoute,
   HoldingsRoute: HoldingsRoute,

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ConnectedApps } from "@/components/ConnectedApps";
 import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
 import { getSettings, updateSettings, type UserSettings } from "@/fns/settings";
@@ -263,6 +264,8 @@ function SettingsPage() {
               </div>
             </SettingRow>
           </SectionCard>
+
+          <ConnectedApps />
 
           <SectionCard title="Your data">
             <SettingRow label="Download" description="Your purchases as a CSV file">
