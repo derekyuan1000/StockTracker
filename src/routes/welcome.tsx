@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Logo } from "@/components/Logo";
@@ -21,6 +22,7 @@ const TOTAL_STEPS = 2;
 
 function WelcomePage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { theme, setTheme, resolvedTheme } = useTheme();
   const onDark = resolvedTheme === "dark";
   const [portfolioPublic, setPortfolioPublic] = useState(false);
@@ -31,6 +33,8 @@ function WelcomePage() {
     setSaving(true);
     try {
       await updateSettings({ data: { portfolioPublic, theme, onboarded: true } });
+      // The route guard caches settings; drop them or it sends the user back here.
+      queryClient.removeQueries({ queryKey: ["settings"] });
       navigate({ to: "/dashboard" });
     } catch {
       toast.error("Something went wrong. Please try again.");
@@ -42,8 +46,11 @@ function WelcomePage() {
     setSaving(true);
     try {
       await updateSettings({ data: { onboarded: true } });
+      // The route guard caches settings; drop them or it sends the user back here.
+      queryClient.removeQueries({ queryKey: ["settings"] });
       navigate({ to: "/dashboard" });
     } catch {
+      toast.error("Something went wrong. Please try again.");
       setSaving(false);
     }
   }
@@ -71,7 +78,7 @@ function WelcomePage() {
           >
             <div
               className="h-full rounded-full transition-all duration-300"
-              style={{ width: `${progress}%`, backgroundImage: "var(--gradient-brand)" }}
+              style={{ width: `${progress}%`, background: "var(--gradient-brand)" }}
             />
           </div>
         </div>
@@ -83,7 +90,7 @@ function WelcomePage() {
             <div>
               <h2 className="text-sm font-medium text-text-body">Portfolio visibility</h2>
               <p className="mt-0.5 text-xs text-text-muted">
-                Would you like to share your trades with the community?
+                You can change this any time in Settings.
               </p>
               <div className="mt-4 grid grid-cols-1 gap-2">
                 {[
@@ -91,7 +98,7 @@ function WelcomePage() {
                   {
                     value: true,
                     label: "Public",
-                    desc: "Your trades appear on the community feed",
+                    desc: "Anyone can see your name, holdings and trades, with amounts",
                   },
                 ].map((opt) => (
                   <button

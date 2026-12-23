@@ -4,6 +4,7 @@ import {
   Link,
   createRootRouteWithContext,
   redirect,
+  rootRouteId,
   useRouter,
   HeadContent,
   Scripts,
@@ -89,7 +90,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  beforeLoad: async ({ location, context }) => {
+  beforeLoad: async ({ location, context, matches }) => {
     const isPublic =
       PUBLIC_PATHS.includes(location.pathname) ||
       location.pathname.startsWith("/api") ||
@@ -104,7 +105,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     });
 
     if (!session) {
-      if (!isPublic) throw redirect({ to: "/login" });
+      // An address that doesn't exist should say so, not ask for a sign-in.
+      const exists = matches.at(-1)?.routeId !== rootRouteId;
+      if (!isPublic && exists) throw redirect({ to: "/login", search: { next: location.href } });
       return {};
     }
 

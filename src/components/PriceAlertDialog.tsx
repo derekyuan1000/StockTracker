@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { fmtPrice, priceUnit } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getAlerts, createAlert, deleteAlert } from "@/fns/alerts";
@@ -20,7 +21,7 @@ export function PriceAlertDialog({
 }: {
   ticker: string;
   lastPrice: number;
-  currency: "GBp" | "GBP";
+  currency: string;
 }) {
   const [open, setOpen] = useState(false);
   const [direction, setDirection] = useState<"above" | "below">("above");
@@ -52,7 +53,7 @@ export function PriceAlertDialog({
     },
   });
 
-  const unitLabel = currency === "GBp" ? "p" : "£";
+  const digits = currency === "GBp" ? 0 : 2;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -64,12 +65,11 @@ export function PriceAlertDialog({
       </DialogTrigger>
       <DialogContent className="max-w-sm">
         <DialogHeader>
-          <DialogTitle>Price Alerts — {ticker}</DialogTitle>
+          <DialogTitle>Price alerts for {ticker}</DialogTitle>
         </DialogHeader>
 
         <p className="text-sm text-text-muted">
-          Current: {unitLabel}
-          {lastPrice.toFixed(currency === "GBp" ? 0 : 2)}
+          It&rsquo;s at {fmtPrice(lastPrice, currency)} now. Tell me when it goes:
         </p>
 
         <div className="mt-4 space-y-3">
@@ -77,6 +77,8 @@ export function PriceAlertDialog({
             {(["above", "below"] as const).map((d) => (
               <button
                 key={d}
+                type="button"
+                aria-pressed={direction === d}
                 onClick={() => setDirection(d)}
                 className={`flex-1 rounded-sm border py-1.5 font-mono text-xs transition-colors ${
                   direction === d
@@ -84,7 +86,7 @@ export function PriceAlertDialog({
                     : "border-hairline text-text-muted hover:border-text-muted"
                 }`}
               >
-                {d}
+                {d === "above" ? "Above" : "Below"}
               </button>
             ))}
           </div>
@@ -92,10 +94,11 @@ export function PriceAlertDialog({
           <div className="flex gap-2">
             <div className="relative flex-1">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-muted">
-                {unitLabel}
+                {priceUnit(currency) === "pence" ? "p" : priceUnit(currency)}
               </span>
               <Input
                 type="number"
+                aria-label={`Target price (${priceUnit(currency)})`}
                 placeholder="Target price"
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
@@ -121,12 +124,13 @@ export function PriceAlertDialog({
                 className="flex items-center justify-between rounded-sm border border-hairline px-3 py-2 text-sm"
               >
                 <span className="text-text-body">
-                  {a.direction === "above" ? "↑" : "↓"} {unitLabel}
-                  {a.targetPrice.toFixed(currency === "GBp" ? 0 : 2)}
+                  {a.direction === "above" ? "Above" : "Below"}{" "}
+                  {fmtPrice(a.targetPrice, currency, digits)}
                 </span>
                 <button
                   onClick={() => remove.mutate(a.id)}
-                  className="text-text-muted hover:text-[var(--down)]"
+                  aria-label="Remove alert"
+                  className="-m-2 p-2 text-text-muted hover:text-[var(--down)]"
                 >
                   <Trash2 className="size-3.5" />
                 </button>

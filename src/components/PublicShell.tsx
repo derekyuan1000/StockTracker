@@ -1,7 +1,8 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Settings } from "lucide-react";
 import { type ReactNode } from "react";
-import { authClient, useSession } from "@/lib/auth-client";
+import { useSignOut } from "@/lib/access";
+import { useSession } from "@/lib/auth-client";
 import { Button } from "./ui/button";
 import { Logo } from "./Logo";
 import { SiteFooter } from "./SiteFooter";
@@ -11,13 +12,8 @@ import { useTheme } from "./ThemeProvider";
 
 function PublicNav({ onDark }: { onDark: boolean }) {
   const { data: session } = useSession();
-  const navigate = useNavigate();
+  const handleSignOut = useSignOut();
   const user = session?.user;
-
-  async function handleSignOut() {
-    await authClient.signOut();
-    navigate({ to: "/login" });
-  }
 
   const link = `font-mono text-[13px] transition-colors ${
     onDark ? "text-white/55 hover:text-white" : "text-text-muted hover:text-text-body"
@@ -100,7 +96,9 @@ export function PublicShell({
             <Link to={session?.user ? "/dashboard" : "/"}>
               <Logo size={20} showWordmark onDark={onDark} />
             </Link>
-            <span className={`hidden h-5 w-px sm:block ${onDark ? "bg-white/15" : "bg-hairline"}`} />
+            <span
+              className={`hidden h-5 w-px sm:block ${onDark ? "bg-white/15" : "bg-hairline"}`}
+            />
             <nav className="hidden items-center gap-1 sm:flex">
               <Link
                 to="/"

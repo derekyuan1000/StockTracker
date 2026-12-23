@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Github, Linkedin, Mail, Coffee, Globe } from "lucide-react";
-import { useSession } from "@/lib/auth-client";
+import { useLocked } from "@/lib/access";
 
 const social = [
   {
@@ -52,13 +52,15 @@ const navColumns: {
 ];
 
 export function SiteFooter() {
-  const { data: session } = useSession();
+  const { signedOut, isLocked } = useLocked();
 
-  const columns = navColumns.map((col) =>
-    col.heading === "Account"
-      ? { ...col, links: col.links.filter((l) => !(l.label === "Sign in" && !!session)) }
-      : col,
-  );
+  // Only link to pages this visitor can open.
+  const columns = navColumns
+    .map((col) => ({
+      ...col,
+      links: col.links.filter((l) => !isLocked(l.to ?? "") && (l.to !== "/login" || signedOut)),
+    }))
+    .filter((col) => col.links.length > 0);
 
   return (
     <footer className="border-t border-hairline bg-canvas text-text-body">

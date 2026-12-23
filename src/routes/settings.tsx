@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -30,22 +30,28 @@ function useLocalSetting<T>(key: string, defaultValue: T): [T, (v: T) => void] {
 }
 
 function Toggle({
+  label,
   checked,
   onChange,
   disabled,
 }: {
+  label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
 }) {
   return (
     <button
+      type="button"
       role="switch"
+      aria-label={label}
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? "bg-[var(--brand-periwinkle)]" : "bg-[var(--surface-elevated)]"
+        checked
+          ? "bg-[var(--brand-periwinkle)]"
+          : "bg-[color-mix(in_srgb,var(--text-muted)_45%,transparent)]"
       }`}
     >
       <span
@@ -118,7 +124,6 @@ function SettingsPage() {
   const [compactMode, setCompactMode] = useLocalSetting("st-compact", false);
   const [tickerSpeed, setTickerSpeed] = useLocalSetting("st-ticker-speed", 25);
   const [defaultRange, setDefaultRange] = useLocalSetting("st-default-range", "1Y");
-  const [showSparklines, setShowSparklines] = useLocalSetting("st-sparklines", true);
 
   useEffect(() => {
     if (compactMode) document.documentElement.classList.add("compact");
@@ -158,19 +163,20 @@ function SettingsPage() {
   return (
     <AppShell>
       <div className="max-w-4xl">
-        <h1 className="mb-6 text-2xl font-medium tracking-tight text-text-strong">Settings</h1>
+        <h1 className="mb-8 text-4xl font-medium tracking-[-0.02em] text-text-strong">Settings</h1>
 
         <div className="space-y-4">
           {/* Portfolio Visibility */}
           <SectionCard
             title="Portfolio visibility"
-            description="When enabled, your display name and trade history will appear on the community feed and leaderboard."
+            description="Off means only you can see your portfolio."
           >
             <SettingRow
               label="Public portfolio"
-              description="Your name and trades are visible to everyone"
+              description="Anyone can see your name, what you hold, what it’s worth, and every trade with its amount."
             >
               <Toggle
+                label="Public portfolio"
                 checked={settings.portfolioPublic}
                 onChange={(v) => save({ portfolioPublic: v })}
                 disabled={saving}
@@ -205,13 +211,7 @@ function SettingsPage() {
                 label="Compact layout"
                 description="Reduce table row padding for denser data display"
               >
-                <Toggle checked={compactMode} onChange={setCompactMode} />
-              </SettingRow>
-              <SettingRow
-                label="Show sparklines"
-                description="Mini price charts in the holdings table"
-              >
-                <Toggle checked={showSparklines} onChange={setShowSparklines} />
+                <Toggle label="Compact layout" checked={compactMode} onChange={setCompactMode} />
               </SettingRow>
             </div>
           </SectionCard>
@@ -226,6 +226,7 @@ function SettingsPage() {
               description="The time range shown when you first open the dashboard"
             >
               <select
+                aria-label="Default chart period"
                 value={defaultRange}
                 onChange={(e) => setDefaultRange(e.target.value)}
                 className="num cursor-pointer rounded-md border border-hairline bg-[var(--surface-elevated)] px-3 py-1.5 text-sm text-text-body transition-colors hover:text-text-strong focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
@@ -260,6 +261,28 @@ function SettingsPage() {
                   </button>
                 ))}
               </div>
+            </SettingRow>
+          </SectionCard>
+
+          <SectionCard title="Your data">
+            <SettingRow label="Download" description="Your purchases as a CSV file">
+              <Link
+                to="/transactions"
+                className="text-sm font-medium text-text-strong underline underline-offset-4"
+              >
+                Export from Transactions
+              </Link>
+            </SettingRow>
+            <SettingRow
+              label="Delete account"
+              description="Email Derek from the address you signed up with. It’s done within 30 days."
+            >
+              <a
+                href="mailto:contact@derekyuan.co.uk?subject=Delete%20my%20StockTracker%20account"
+                className="text-sm font-medium text-text-strong underline underline-offset-4"
+              >
+                Ask for deletion
+              </a>
             </SettingRow>
           </SectionCard>
         </div>

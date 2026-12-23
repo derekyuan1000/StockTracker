@@ -1,6 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { holdings, lots, trades } from "@/server/db/schema";
+import { getFxRates } from "@/server/market/fx";
 import { fetchQuote } from "@/server/market/yahoo";
 import type { z } from "zod";
 import type { AddTradeSchema } from "@stocktracker/api-contracts";
@@ -22,10 +23,14 @@ export async function getTransactions(userId: string) {
   const quoteArr = await Promise.all(tickers.map((t) => fetchQuote(t).catch(() => null)));
   const quoteByTicker = new Map(tickers.map((t, i) => [t, quoteArr[i]]));
 
+  const currencyOf = (ticker: string) =>
+    quoteByTicker.get(ticker)?.currency ?? holdingByTicker.get(ticker)?.currency ?? "GBp";
+  const fxRates = await getFxRates(tickers.map(currencyOf));
+
   return lotRows.map((lot) => {
     const holding = holdingByTicker.get(lot.ticker);
     const quote = quoteByTicker.get(lot.ticker);
-    const divisor = holding?.currency === "GBP" ? 1 : 100;
+    const divisor = 1 / (fxRates[currencyOf(lot.ticker)] ?? 1); // native units per pound
     const costGBP = (lot.buyPrice * lot.units) / divisor;
     const lastPrice = quote?.lastPrice ?? 0;
     const valueGBP = (lastPrice * lot.units) / divisor;

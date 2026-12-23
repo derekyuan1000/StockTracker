@@ -51,7 +51,15 @@ import {
   getSectorColor,
 } from "@/lib/chart-theme";
 import { compute, type Bucket } from "@stocktracker/shared";
-import { dirClass, fmtGBP, fmtGBPSigned, fmtPct } from "@/lib/format";
+import {
+  dirClass,
+  fmtGBP,
+  fmtGBPSigned,
+  fmtPct,
+  fmtDate,
+  fmtPrice,
+  tradeCurrency,
+} from "@/lib/format";
 
 export const Route = createFileRoute("/profiles/$userId")({
   component: ProfilePage,
@@ -185,9 +193,11 @@ function TradeRow({ trade }: { trade: PublicTrade }) {
         </div>
       </TableCell>
       <TableNumericCell>{trade.units.toFixed(3)}</TableNumericCell>
-      <TableNumericCell className="text-text-muted">{trade.price.toFixed(2)}p</TableNumericCell>
+      <TableNumericCell className="text-text-muted">
+        {fmtPrice(trade.price, tradeCurrency(trade))}
+      </TableNumericCell>
       <TableNumericCell>£{trade.amountGBP.toFixed(2)}</TableNumericCell>
-      <TableNumericCell className="text-text-muted">{trade.date}</TableNumericCell>
+      <TableNumericCell className="text-text-muted">{fmtDate(trade.date)}</TableNumericCell>
     </TableRow>
   );
 }
@@ -285,7 +295,6 @@ function ProfilePage() {
   }, [p.rows]);
 
   const lastValue = history.at(-1)?.value ?? 0;
-  const costBasis = p.cost + cashGBP;
   // The performance history leaves out cash, so compare it with the cost of the holdings alone.
   const gainPct = p.cost > 0 ? (lastValue / p.cost - 1) * 100 : 0;
 
@@ -382,7 +391,7 @@ function ProfilePage() {
               )}
               <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-hairline pt-5">
                 <KpiRow label="Market value" value={fmtGBP(p.marketValue)} />
-                <KpiRow label="Cost basis" value={fmtGBP(costBasis)} />
+                <KpiRow label="Cost" value={fmtGBP(p.cost)} />
                 <KpiRow
                   label="Day change"
                   value={fmtGBPSigned(p.dayChangeGBP)}
@@ -390,12 +399,16 @@ function ProfilePage() {
                   tone={p.dayChangeGBP}
                 />
                 <KpiRow
-                  label="Unrealised G/L"
+                  label="Gain on holdings"
                   value={fmtGBPSigned(p.unrealisedGL)}
                   sub={fmtPct(p.unrealisedPct)}
                   tone={p.unrealisedGL}
                 />
-                <KpiRow label="Realised G/L" value={fmtGBPSigned(realisedGL)} tone={realisedGL} />
+                <KpiRow
+                  label="Gain from sales"
+                  value={fmtGBPSigned(realisedGL)}
+                  tone={realisedGL}
+                />
                 <KpiRow label="Positions" value={String(holdingsList.length)} />
               </div>
             </div>
@@ -420,7 +433,7 @@ function ProfilePage() {
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-0.5 rounded-sm bg-[var(--surface-elevated)] p-1 self-end sm:self-auto">
+                <div className="grid grid-cols-4 gap-0.5 rounded-sm sm:grid-cols-8 bg-[var(--surface-elevated)] p-1 self-end sm:self-auto">
                   {RANGES.map((r) => (
                     <button
                       key={r}
@@ -554,6 +567,7 @@ function ProfilePage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
+                      rootTabIndex={-1}
                       data={sectorData}
                       dataKey="value"
                       nameKey="name"
@@ -600,6 +614,7 @@ function ProfilePage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
+                      rootTabIndex={-1}
                       data={stockData}
                       dataKey="value"
                       nameKey="ticker"
@@ -731,7 +746,7 @@ function ProfilePage() {
                     Units
                   </TableHead>
                   <TableHead className="text-right" rowSpan={2}>
-                    Price (p)
+                    Price
                   </TableHead>
                   <TableHead className="text-right" rowSpan={2}>
                     Value (£)
@@ -777,7 +792,6 @@ function ProfilePage() {
                       </TableCell>
                     </TableRow>
                     {g.rows.map((r) => {
-                      const pricePence = r.currency === "GBp" ? r.lastPrice : r.lastPrice * 100;
                       return (
                         <TableRow key={r.ticker}>
                           <TableCell className="pl-6">
@@ -795,10 +809,7 @@ function ProfilePage() {
                             }).format(r.units)}
                           </TableNumericCell>
                           <TableNumericCell className="text-text-body">
-                            {new Intl.NumberFormat("en-GB", {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            }).format(pricePence)}
+                            {r.lastPrice > 0 ? fmtPrice(r.lastPrice, r.currency) : "—"}
                           </TableNumericCell>
                           <TableNumericCell className="text-text-body">
                             {fmtGBP(r.marketValueGBP)}

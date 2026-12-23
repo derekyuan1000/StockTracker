@@ -13,6 +13,7 @@ import {
   fetchQuote,
   searchSymbols,
 } from "@/server/market/yahoo";
+import { getFxRate, getFxRates } from "@/server/market/fx";
 import type { HistoryRange } from "@/server/market/types";
 import type { Holding } from "@stocktracker/shared";
 
@@ -74,7 +75,7 @@ export const getPortfolio = createServerFn()
             "",
           units: totalUnits,
           avgBuyP,
-          currency: h.currency,
+          currency: quote?.currency ?? h.currency,
           lastPrice: quote?.lastPrice ?? 0,
           prevClose: quote?.prevClose ?? 0,
           dayLow: quote?.dayLow ?? 0,
@@ -123,8 +124,12 @@ export const getPortfolio = createServerFn()
       }),
     );
 
+    // Stamp native -> GBP rates so dollar and euro holdings are valued in pounds.
+    const fxRates = await getFxRates(enriched.map((h) => h.currency));
+    const withFx = enriched.map((h) => ({ ...h, fxToGBP: fxRates[h.currency] ?? 1 }));
+
     return {
-      holdings: enriched,
+      holdings: withFx,
       cashGBP: meta?.cashGBP ?? 0,
       realisedGL: meta?.realisedGL ?? 0,
     };
@@ -132,8 +137,8 @@ export const getPortfolio = createServerFn()
 
 // ─── adjustCash helper ────────────────────────────────────────────────────────
 
-async function adjustCash(userId: string, delta: number) {
-  if (!isFinite(delta) || delta === 0) return;
+async function adjustCash(userId: string, delta: number, realised = 0) {
+  if (!isFinite(delta) || !isFinite(realised) || (delta === 0 && realised === 0)) return;
   const [meta] = await db
     .select()
     .from(portfolioMeta)
@@ -142,10 +147,10 @@ async function adjustCash(userId: string, delta: number) {
   if (meta) {
     await db
       .update(portfolioMeta)
-      .set({ cashGBP: meta.cashGBP + delta })
+      .set({ cashGBP: meta.cashGBP + delta, realisedGL: meta.realisedGL + realised })
       .where(eq(portfolioMeta.userId, userId));
   } else {
-    await db.insert(portfolioMeta).values({ userId, cashGBP: delta, realisedGL: 0 });
+    await db.insert(portfolioMeta).values({ userId, cashGBP: delta, realisedGL: realised });
   }
 }
 
@@ -227,10 +232,9 @@ export const addHolding = createServerFn({ method: "POST" })
 
     await db.insert(lots).values({ userId, ticker, units, buyPrice, dateBought });
 
-    if (deductCash && buyPrice) {
-      const divisor = currency === "GBP" ? 1 : 100;
-      const amountGBP = (buyPrice * units) / divisor;
-      await adjustCash(userId, -amountGBP);
+    if (buyPrice) {
+      const amountGBP = buyPrice * units * (await getFxRate(currency));
+      if (deductCash) await adjustCash(userId, -amountGBP);
       await db.insert(trades).values({
         userId,
         type: "buy",
@@ -262,6 +266,7 @@ export const addLot = createServerFn({ method: "POST" })
         units: z.number().positive(),
         price: z.number().positive(),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        deductCash: z.boolean().optional(),
       })
       .parse(raw),
   )
@@ -282,8 +287,20 @@ export const addLot = createServerFn({ method: "POST" })
       .where(and(eq(holdings.userId, userId), eq(holdings.ticker, data.ticker)))
       .limit(1);
     const currency = holding?.currency ?? "GBp";
-    const costGBP = (data.price * data.units) / (currency === "GBp" ? 100 : 1);
-    await adjustCash(userId, -costGBP);
+    const costGBP = data.price * data.units * (await getFxRate(currency));
+    if (data.deductCash !== false) await adjustCash(userId, -costGBP);
+
+    // Log the buy so it shows in Transactions, the same way a sale does
+    await db.insert(trades).values({
+      userId,
+      type: "buy",
+      ticker: data.ticker,
+      name: holding?.name ?? data.ticker,
+      units: data.units,
+      price: data.price,
+      amountGBP: costGBP,
+      date: data.date,
+    });
   });
 
 // ─── sellUnits ────────────────────────────────────────────────────────────────
@@ -320,6 +337,15 @@ export const sellUnits = createServerFn({ method: "POST" })
 
     const totalUnits = tickerLots.reduce((s, l) => s + l.units, 0);
 
+    // What the units being sold cost, oldest first, for the realised gain.
+    let toCost = data.units;
+    let soldCost = 0;
+    for (const lot of tickerLots) {
+      const used = Math.min(toCost, lot.units);
+      soldCost += used * lot.buyPrice;
+      toCost -= used;
+    }
+
     if (data.units >= totalUnits) {
       // Selling entire position — cascade-deletes lots via FK
       await db
@@ -344,8 +370,9 @@ export const sellUnits = createServerFn({ method: "POST" })
     }
 
     // Credit proceeds to available cash
-    const proceedsGBP = (data.price * data.units) / (currency === "GBp" ? 100 : 1);
-    await adjustCash(userId, proceedsGBP);
+    const rate = await getFxRate(currency);
+    const proceedsGBP = data.price * data.units * rate;
+    await adjustCash(userId, proceedsGBP, proceedsGBP - soldCost * rate);
 
     // Log the sell so it appears in Transactions and Community feed
     const sellDate = data.date ?? new Date().toISOString().split("T")[0];
@@ -396,18 +423,24 @@ export const getTransactions = createServerFn()
     const quoteArr = await Promise.all(tickers.map((t) => fetchQuote(t).catch(() => null)));
     const quoteByTicker = new Map(tickers.map((t, i) => [t, quoteArr[i]]));
 
+    const currencyOf = (ticker: string) =>
+      quoteByTicker.get(ticker)?.currency ?? holdingByTicker.get(ticker)?.currency ?? "GBp";
+    const fxRates = await getFxRates(tickers.map(currencyOf));
+
     return lotRows.map((lot) => {
       const holding = holdingByTicker.get(lot.ticker);
       const quote = quoteByTicker.get(lot.ticker);
-      const divisor = holding?.currency === "GBP" ? 1 : 100;
-      const costGBP = (lot.buyPrice * lot.units) / divisor;
+      const currency = currencyOf(lot.ticker);
+      const rate = fxRates[currency] ?? 1;
+      const costGBP = lot.buyPrice * lot.units * rate;
       const lastPrice = quote?.lastPrice ?? 0;
-      const valueGBP = (lastPrice * lot.units) / divisor;
+      const valueGBP = lastPrice * lot.units * rate;
       const gainGBP = valueGBP - costGBP;
       return {
         id: lot.id,
         ticker: lot.ticker,
         name: holding?.name ?? lot.ticker,
+        currency,
         units: lot.units,
         buyPrice: lot.buyPrice,
         dateBought: lot.dateBought,
@@ -516,12 +549,13 @@ export const getBenchmarkHistory = createServerFn()
 
     if (lotRows.length === 0) return [] as { ts: number; value: number }[];
 
-    const currencyMap = new Map(holdingRows.map((h) => [h.ticker, h.currency as "GBp" | "GBP"]));
+    const currencyMap = new Map(holdingRows.map((h) => [h.ticker, h.currency]));
+    const fxRates = await getFxRates([...currencyMap.values()]);
 
     const sortedLots = lotRows
       .map((l) => {
-        const div = currencyMap.get(l.ticker) === "GBP" ? 1 : 100;
-        return { dateMs: new Date(l.dateBought).getTime(), costGBP: (l.buyPrice * l.units) / div };
+        const rate = fxRates[currencyMap.get(l.ticker) ?? "GBp"] ?? 1 / 100;
+        return { dateMs: new Date(l.dateBought).getTime(), costGBP: l.buyPrice * l.units * rate };
       })
       .sort((a, b) => a.dateMs - b.dateMs);
 
@@ -593,17 +627,24 @@ export const getPortfolioHistory = createServerFn()
       earliestBought.set(l.ticker, Math.min(prev, date));
     }
 
+    const fxRates = await getFxRates(holdingRows.map((h) => h.currency));
     const histories = await Promise.all(
       holdingRows.map(async (h) => {
         const units = unitsByTicker.get(h.ticker) ?? 0;
-        const divisor = h.currency === "GBp" ? 100 : 1;
+        const rate = fxRates[h.currency] ?? 1;
         const startMs = earliestBought.get(h.ticker) ?? 0;
+        // Only count what had been bought by that day.
+        const bought = lotRows
+          .filter((l) => l.ticker === h.ticker)
+          .map((l) => ({ at: new Date(l.dateBought).getTime(), units: l.units }));
+        const unitsOn = (ts: number) =>
+          bought.reduce((sum, l) => (l.at <= ts ? sum + l.units : sum), 0);
         const bars = await fetchHistory(h.ticker, data.range as HistoryRange).catch(
           () => [] as { ts: number; close: number }[],
         );
         const filtered = bars
           .filter((b) => b.ts >= startMs)
-          .map((b) => ({ ts: b.ts, value: (b.close / divisor) * units }));
+          .map((b) => ({ ts: b.ts, value: b.close * rate * unitsOn(b.ts) }));
 
         // 1D fallback: if no intraday bars, use the current quote so this holding
         // still contributes its full weight to the portfolio total.
@@ -614,7 +655,7 @@ export const getPortfolioHistory = createServerFn()
             if (price > 0 && units > 0) {
               const todayMidnight = new Date();
               todayMidnight.setHours(0, 0, 0, 0);
-              return [{ ts: todayMidnight.getTime(), value: (price / divisor) * units }];
+              return [{ ts: todayMidnight.getTime(), value: price * rate * units }];
             }
           } catch {
             /* quote unavailable for 1D fallback */
@@ -812,18 +853,22 @@ export const getPriceForDate = createServerFn()
   )
   .handler(async ({ data }) => {
     try {
-      const history = await fetchHistory(data.ticker, "All" as HistoryRange);
+      const [history, quote] = await Promise.all([
+        fetchHistory(data.ticker, "All" as HistoryRange).catch(() => []),
+        fetchQuote(data.ticker).catch(() => null),
+      ]);
+      const currency = quote?.currency ?? "GBp";
+      const rate = await getFxRate(currency);
       if (history.length > 0) {
         const target = new Date(data.date).getTime();
         const bar = history.reduce((best, b) =>
           Math.abs(b.ts - target) < Math.abs(best.ts - target) ? b : best,
         );
-        if (bar.close > 0) return { price: bar.close };
+        if (bar.close > 0) return { price: bar.close, currency, rate };
       }
-      const q = await fetchQuote(data.ticker);
-      return { price: q.lastPrice ?? 0 };
+      return { price: quote?.lastPrice ?? 0, currency, rate };
     } catch {
-      return { price: 0 };
+      return { price: 0, currency: "GBp", rate: 1 / 100 };
     }
   });
 

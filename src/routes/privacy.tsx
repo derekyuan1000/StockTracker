@@ -35,8 +35,10 @@ function PrivacyPage() {
         <Section title="1. Information we collect">
           <p>
             <strong className="font-medium text-[var(--text-strong)]">Account information.</strong>{" "}
-            When you sign in with Google, we receive your name, email address, and profile picture
-            from Google. This information is stored in our database to identify your account.
+            When you sign in with Google or GitHub, we receive your name, email address, and profile
+            picture from them. If you sign up with an email and password instead, we store your
+            name, your email address, and a scrambled (hashed) copy of your password, never the
+            password itself.
           </p>
           <p>
             <strong className="font-medium text-[var(--text-strong)]">Portfolio data.</strong> We
@@ -106,9 +108,17 @@ function PrivacyPage() {
               .
             </li>
             <li>
+              <strong className="font-medium text-[var(--text-strong)]">GitHub</strong> — used for
+              sign-in, if you choose it.
+            </li>
+            <li>
+              <strong className="font-medium text-[var(--text-strong)]">Resend</strong> — used to
+              send verification and password reset emails to your address.
+            </li>
+            <li>
               <strong className="font-medium text-[var(--text-strong)]">Yahoo Finance</strong> —
-              used to fetch real-time and historical market data. We retrieve publicly available
-              price data; no personal data is sent to Yahoo.
+              used to fetch current and historical market data. We retrieve publicly available price
+              data; no personal data is sent to Yahoo.
             </li>
             <li>
               <strong className="font-medium text-[var(--text-strong)]">Vercel</strong> — our
@@ -120,9 +130,10 @@ function PrivacyPage() {
 
         <Section title="5. Community and public profiles">
           <p>
-            If you enable <em>Public portfolio</em> in Settings, your name and trade history will be
-            visible to other users on the community feed and leaderboard. You can turn this off at
-            any time in Settings, which will immediately hide your data from the public feed.
+            If you enable <em>Public portfolio</em> in Settings, your name, holdings, and trade
+            history, including amounts, will be visible to anyone on the community feed, the
+            leaderboard and your public profile. You can turn this off at any time in Settings,
+            which will immediately hide your data from the public feed.
           </p>
         </Section>
 

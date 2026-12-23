@@ -93,7 +93,7 @@ export function StockChart({
     ? rawHistory.filter((b) => b.ts >= zoomDomain[0] && b.ts <= zoomDomain[1])
     : rawHistory;
 
-  const dp = currency === "GBP" ? 2 : 0;
+  const dp = currency === "GBp" ? 0 : 2;
 
   const numYMin = history.length ? Math.min(...history.map((b) => b.low)) * 0.999 : 0;
   const numYMax = history.length ? Math.max(...history.map((b) => b.high)) * 1.001 : 1;

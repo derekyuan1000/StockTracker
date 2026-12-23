@@ -1,13 +1,9 @@
 import { fmtGBP } from "@/lib/format";
 import type { HoldingComputed } from "@stocktracker/shared";
 
-export function RebalancePanel({
-  rows,
-  totalValue,
-}: {
-  rows: HoldingComputed[];
-  totalValue: number;
-}) {
+export function RebalancePanel({ rows }: { rows: HoldingComputed[] }) {
+  // allocActual leaves cash out, so the target has to as well.
+  const invested = rows.reduce((s, r) => s + r.marketValueGBP, 0);
   const withTarget = rows.filter((r) => r.allocTarget > 0);
   if (withTarget.length === 0) {
     return (
@@ -18,7 +14,7 @@ export function RebalancePanel({
   }
 
   const items = withTarget.map((r) => {
-    const targetValue = (r.allocTarget / 100) * totalValue;
+    const targetValue = (r.allocTarget / 100) * invested;
     const delta = targetValue - r.marketValueGBP;
     return {
       ticker: r.ticker,
@@ -43,7 +39,7 @@ export function RebalancePanel({
                 <div>
                   <span className="font-semibold text-text-strong">{x.ticker}</span>
                   <span className="ml-2 text-text-muted">
-                    {x.allocActual.toFixed(1)}% → {x.allocTarget}%
+                    {x.allocActual.toFixed(1)}% now, aiming for {x.allocTarget}%
                   </span>
                 </div>
                 <span className="font-semibold text-[var(--up)]">+{fmtGBP(x.delta)}</span>
@@ -61,7 +57,7 @@ export function RebalancePanel({
                 <div>
                   <span className="font-semibold text-text-strong">{x.ticker}</span>
                   <span className="ml-2 text-text-muted">
-                    {x.allocActual.toFixed(1)}% → {x.allocTarget}%
+                    {x.allocActual.toFixed(1)}% now, aiming for {x.allocTarget}%
                   </span>
                 </div>
                 <span className="font-semibold text-[var(--down)]">{fmtGBP(x.delta)}</span>

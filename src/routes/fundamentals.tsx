@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Button } from "@/components/ui/button";
 import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
 import { StockChart } from "@/components/StockChart";
@@ -45,6 +46,8 @@ import {
   fmtGBPSigned,
   fmtMarketTime,
   fmtNum,
+  fmtPrice,
+  priceUnit,
   fmtPct,
   fmtWordNum,
 } from "@/lib/format";
@@ -173,18 +176,15 @@ function FundamentalsPage() {
         <div className="mb-8">
           <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Fundamentals</h1>
           <p className="mt-2 max-w-xl text-[15px] text-text-muted">
-            No holdings to display. Add holdings to get started.
+            Add a holding and you&rsquo;ll see its price, earnings, dividends and news here.
           </p>
+          <Button className="mt-6" asChild>
+            <Link to="/holdings">Go to Holdings</Link>
+          </Button>
         </div>
       </AppShell>
     );
   }
-
-  const d = h.currency === "GBp" ? 100 : 1;
-  const yearLowGBP = h.yearLow / d;
-  const yearHighGBP = h.yearHigh / d;
-  const dayLowGBP = h.dayLow / d;
-  const dayHighGBP = h.dayHigh / d;
 
   const pct = (v?: number) => (v != null ? `${(v * 100).toFixed(1)}%` : undefined);
   const x1 = (v?: number) => (v != null ? v.toFixed(1) : undefined);
@@ -196,7 +196,7 @@ function FundamentalsPage() {
       <div className="mb-8">
         <h1 className="text-4xl font-medium tracking-[-0.02em] text-text-strong">Fundamentals</h1>
         <p className="mt-2 max-w-xl text-[15px] text-text-muted">
-          Per-holding deep dive — chart, valuation, growth, financial health and analyst view.
+          Price, valuation, growth and analyst views for each thing you own.
         </p>
       </div>
 
@@ -217,9 +217,8 @@ function FundamentalsPage() {
             <h2 className="text-xl font-medium tracking-[-0.02em] text-text-strong">{h.name}</h2>
             <div className="mt-2 flex flex-wrap items-baseline gap-3">
               <span className="num text-4xl font-medium tracking-tight text-text-strong">
-                {fmtNum(h.lastPrice, h.currency === "GBp" ? 0 : 2)}
+                {h.lastPrice > 0 ? fmtPrice(h.lastPrice, h.currency) : "No price"}
               </span>
-              <span className="text-sm text-text-muted">{h.currency}</span>
               {h.prevClose > 0 && (
                 <span
                   className={`num text-base font-semibold ${dirClass(h.lastPrice - h.prevClose)}`}
@@ -279,7 +278,7 @@ function FundamentalsPage() {
             defaultRange="6M"
             height={340}
           />
-          {yearLowGBP > 0 && yearHighGBP > 0 && (
+          {h.yearLow > 0 && h.yearHigh > 0 && (
             <YearRangeBar
               low={h.yearLow}
               high={h.yearHigh}
@@ -313,16 +312,16 @@ function FundamentalsPage() {
             <TradingStat
               label="Day range"
               v={
-                dayLowGBP > 0 && dayHighGBP > 0
-                  ? `${fmtNum(dayLowGBP, 2)} - ${fmtNum(dayHighGBP, 2)}`
+                h.dayLow > 0 && h.dayHigh > 0
+                  ? `${fmtPrice(h.dayLow, h.currency)} to ${fmtPrice(h.dayHigh, h.currency)}`
                   : undefined
               }
             />
             <TradingStat
               label="52W range"
               v={
-                yearLowGBP > 0 && yearHighGBP > 0
-                  ? `${fmtNum(yearLowGBP, 2)} - ${fmtNum(yearHighGBP, 2)}`
+                h.yearLow > 0 && h.yearHigh > 0
+                  ? `${fmtPrice(h.yearLow, h.currency)} to ${fmtPrice(h.yearHigh, h.currency)}`
                   : undefined
               }
             />
@@ -333,7 +332,7 @@ function FundamentalsPage() {
             />
             <TradingStat
               label="Avg buy price"
-              v={h.avgBuyP > 0 ? fmtNum(h.avgBuyP / d, 2) : undefined}
+              v={h.avgBuyP > 0 ? fmtPrice(h.avgBuyP, h.currency) : undefined}
             />
             <TradingStat
               label="Hold period"
@@ -377,7 +376,7 @@ function FundamentalsPage() {
         {technicals ? (
           <TechnicalSignalsCard
             technicals={technicals}
-            lastPrice={h.lastPrice / d}
+            lastPrice={h.lastPrice}
             currency={h.currency}
           />
         ) : (
@@ -419,12 +418,18 @@ function FundamentalsPage() {
   );
 }
 
+// Company figures come in pounds even when the share price is in pence.
+const companyCurrency = (currency: string) => priceUnit(currency === "GBp" ? "GBP" : currency);
+
 // ── Key stats card ─────────────────────────────────────────────────────────────
 
 function KeyStatsCard({ h }: { h: import("@stocktracker/shared").Holding }) {
   return (
     <div className="grid grid-cols-2 gap-x-4 gap-y-4">
-      <KeyStatItem label="Market cap" value={h.mktCap ? `£${fmtCompact(h.mktCap)}` : null} />
+      <KeyStatItem
+        label="Market cap"
+        value={h.mktCap ? `${companyCurrency(h.currency)}${fmtCompact(h.mktCap)}` : null}
+      />
       <KeyStatItem label="P/E (TTM)" value={h.pe ? `${h.pe.toFixed(1)}x` : null} />
       <KeyStatItem
         label="Div yield"
@@ -532,11 +537,21 @@ function ValuationCard({
           label="Div yield"
           v={h.divYield ? `${(h.divYield * 100).toFixed(1)}%` : undefined}
         />
-        <MetricRow label="Mkt cap" v={h.mktCap ? `£${fmtCompact(h.mktCap)}` : undefined} />
-        <MetricRow label="EPS (TTM)" v={h.eps != null ? `£${h.eps.toFixed(2)}` : undefined} />
+        <MetricRow
+          label="Mkt cap"
+          v={h.mktCap ? `${companyCurrency(h.currency)}${fmtCompact(h.mktCap)}` : undefined}
+        />
+        <MetricRow
+          label="EPS (TTM)"
+          v={h.eps != null ? `${companyCurrency(h.currency)}${h.eps.toFixed(2)}` : undefined}
+        />
         <MetricRow
           label="Fwd EPS"
-          v={h.forwardEps != null ? `£${h.forwardEps.toFixed(2)}` : undefined}
+          v={
+            h.forwardEps != null
+              ? `${companyCurrency(h.currency)}${h.forwardEps.toFixed(2)}`
+              : undefined
+          }
         />
         {h.sector && h.sector.length > 0 && <MetricRow label="Sector" v={h.sector} />}
       </dl>
@@ -594,21 +609,25 @@ function AnalystConsensusCard({
             </span>
           </div>
           <div className="num mb-3 text-2xl font-medium text-text-strong">
-            {fmtNum(h.targetP, 0)}
+            {fmtPrice(h.targetP, h.currency, 0)}
           </div>
           <div className="grid grid-cols-3 gap-2 text-center">
             <div>
-              <div className="num text-sm text-text-body">{fmtNum(h.analyst.targetLow, 0)}</div>
+              <div className="num text-sm text-text-body">
+                {fmtPrice(h.analyst.targetLow, h.currency, 0)}
+              </div>
               <div className="mt-0.5 text-xs text-text-muted">Low</div>
             </div>
             <div>
               <div className="num text-sm font-semibold text-text-strong">
-                {fmtNum(h.targetP, 0)}
+                {fmtPrice(h.targetP, h.currency, 0)}
               </div>
               <div className="mt-0.5 text-xs text-text-muted">Avg</div>
             </div>
             <div>
-              <div className="num text-sm text-text-body">{fmtNum(h.analyst.targetHigh, 0)}</div>
+              <div className="num text-sm text-text-body">
+                {fmtPrice(h.analyst.targetHigh, h.currency, 0)}
+              </div>
               <div className="mt-0.5 text-xs text-text-muted">High</div>
             </div>
           </div>
@@ -757,7 +776,7 @@ function YearRangeBar({
       <div className="mb-2 flex items-center justify-between text-[13px] text-text-muted">
         <span>52-week range</span>
         <span className="num font-medium text-text-body">
-          {fmtNum(current, digits)} {currency}
+          {fmtPrice(current, currency, digits)}
         </span>
       </div>
       <div className="relative h-2 w-full overflow-hidden rounded-full border border-hairline bg-[var(--surface-elevated)]">
@@ -908,7 +927,7 @@ function DividendCard({ h }: { h: import("@stocktracker/shared").Holding }) {
         />
         <DivStat
           label="Annual rate"
-          v={h.divRateAnnual != null ? fmtGBP(h.divRateAnnual) : undefined}
+          v={h.divRateAnnual != null ? fmtPrice(h.divRateAnnual, h.currency) : undefined}
         />
         <DivStat
           label="Payout ratio"
@@ -973,7 +992,7 @@ function TechnicalSignalsCard({
         {t.sma50 != null && (
           <SignalTile
             label="SMA 50"
-            value={fmtNum(t.sma50, digits)}
+            value={fmtPrice(t.sma50, currency, digits)}
             sub={t.vsS50 != null ? `${fmtPct(t.vsS50, 1)} vs price` : undefined}
             valueClass={t.vsS50 != null ? dirClass(t.vsS50) : undefined}
           />
@@ -981,7 +1000,7 @@ function TechnicalSignalsCard({
         {t.sma200 != null && (
           <SignalTile
             label="SMA 200"
-            value={fmtNum(t.sma200, digits)}
+            value={fmtPrice(t.sma200, currency, digits)}
             sub={t.vsS200 != null ? `${fmtPct(t.vsS200, 1)} vs price` : undefined}
             valueClass={t.vsS200 != null ? dirClass(t.vsS200) : undefined}
           />
@@ -994,7 +1013,7 @@ function TechnicalSignalsCard({
             valueClass={t.goldenCross ? "text-[var(--up)]" : "text-[var(--down)]"}
           />
         )}
-        <SignalTile label="Last price" value={fmtNum(lastPrice, digits)} sub={currency} />
+        <SignalTile label="Last price" value={fmtPrice(lastPrice, currency, digits)} />
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { holdings, lots, trades } from "@/server/db/schema";
 import { fetchFundamentals, fetchHistory, fetchQuote } from "@/server/market/yahoo";
+import { getFxRate } from "@/server/market/fx";
 import { adjustCash } from "./portfolio";
 
 // ─── addHolding ───────────────────────────────────────────────────────────────
@@ -71,10 +72,9 @@ export async function addHolding(
 
   await db.insert(lots).values({ userId, ticker, units, buyPrice, dateBought });
 
-  if (deductCash && buyPrice) {
-    const divisor = currency === "GBP" ? 1 : 100;
-    const amountGBP = (buyPrice * units) / divisor;
-    await adjustCash(userId, -amountGBP);
+  if (buyPrice) {
+    const amountGBP = buyPrice * units * (await getFxRate(currency));
+    if (deductCash) await adjustCash(userId, -amountGBP);
     await db.insert(trades).values({
       userId,
       type: "buy",
@@ -116,6 +116,15 @@ export async function sellUnits(
 
   const totalUnits = tickerLots.reduce((s, l) => s + l.units, 0);
 
+  // What the units being sold cost, oldest first, for the realised gain.
+  let toCost = data.units;
+  let soldCost = 0;
+  for (const lot of tickerLots) {
+    const used = Math.min(toCost, lot.units);
+    soldCost += used * lot.buyPrice;
+    toCost -= used;
+  }
+
   if (data.units >= totalUnits) {
     // Selling entire position — cascade-deletes lots via FK
     await db
@@ -140,8 +149,9 @@ export async function sellUnits(
   }
 
   // Credit proceeds to available cash
-  const proceedsGBP = (data.price * data.units) / (currency === "GBp" ? 100 : 1);
-  await adjustCash(userId, proceedsGBP);
+  const rate = await getFxRate(currency);
+  const proceedsGBP = data.price * data.units * rate;
+  await adjustCash(userId, proceedsGBP, proceedsGBP - soldCost * rate);
 
   // Log the sell so it appears in Transactions and Community feed
   const sellDate = data.date ?? new Date().toISOString().split("T")[0];
@@ -163,7 +173,7 @@ export async function sellUnits(
 
 export async function addLot(
   userId: string,
-  data: { ticker: string; units: number; price: number; date: string },
+  data: { ticker: string; units: number; price: number; date: string; deductCash?: boolean },
 ) {
   await db.insert(lots).values({
     userId,
@@ -180,8 +190,20 @@ export async function addLot(
     .where(and(eq(holdings.userId, userId), eq(holdings.ticker, data.ticker)))
     .limit(1);
   const currency = holding?.currency ?? "GBp";
-  const costGBP = (data.price * data.units) / (currency === "GBp" ? 100 : 1);
-  await adjustCash(userId, -costGBP);
+  const costGBP = data.price * data.units * (await getFxRate(currency));
+  if (data.deductCash !== false) await adjustCash(userId, -costGBP);
+
+  // Log the buy so it shows in Transactions, the same way a sale does
+  await db.insert(trades).values({
+    userId,
+    type: "buy",
+    ticker: data.ticker,
+    name: holding?.name ?? data.ticker,
+    units: data.units,
+    price: data.price,
+    amountGBP: costGBP,
+    date: data.date,
+  });
 }
 
 // ─── updateLot ───────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { useSession } from "@/lib/auth-client";
 import { DotTide } from "@/components/Dots";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
+import { fmtDate } from "@/lib/format";
 import { TradeChip } from "@/components/TradeChip";
 import { getPublicFeed, getPublicLeaderboard } from "@/fns/public";
 import type { PublicTrade, LeaderboardEntry } from "@/fns/public";
@@ -44,7 +45,7 @@ function FeedRow({ trade }: { trade: PublicTrade }) {
       </div>
       <div className="text-right">
         <span className="num block text-sm text-text-body">{trade.displayName}</span>
-        <span className="num block text-[13px] text-text-muted">{trade.date}</span>
+        <span className="num block text-[13px] text-text-muted">{fmtDate(trade.date)}</span>
       </div>
     </div>
   );
@@ -98,7 +99,7 @@ function CommunityPreview() {
         </h2>
         <Link
           to="/community"
-          className="flex items-center gap-1 font-mono text-[13px] text-text-muted transition-colors hover:text-text-body"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[13px] text-text-muted transition-colors hover:text-text-body"
         >
           View all <ArrowRight className="size-3.5" />
         </Link>
@@ -185,7 +186,9 @@ function Hero() {
             className="mx-auto max-w-3xl text-5xl font-medium leading-[1.04] tracking-[-0.03em] text-text-strong md:text-6xl lg:text-[72px]"
             style={{ textWrap: "balance" } as React.CSSProperties}
           >
-            Track it. <span className="text-text-muted-strong">Understand it. Own it.</span>
+            <span className="whitespace-nowrap">Track it.</span>{" "}
+            <span className="whitespace-nowrap text-text-muted-strong">Understand it.</span>{" "}
+            <span className="whitespace-nowrap text-text-muted-strong">Own it.</span>
           </motion.h1>
 
           {/* Subhead */}
@@ -193,7 +196,8 @@ function Hero() {
             variants={FADE_UP}
             className="mx-auto mt-7 max-w-[44ch] text-lg leading-relaxed text-text-muted"
           >
-            Real numbers, no noise. Your stocks and funds, tracked and shared.
+            Add the shares and funds you own and see what they’re worth, what you’ve made, and how
+            you compare with the market.
           </motion.p>
 
           {/* CTAs */}
@@ -207,7 +211,9 @@ function Hero() {
               </Button>
             ) : (
               <Button asChild>
-                <Link to="/login">Get started free</Link>
+                <Link to="/login" search={{ mode: "signup" }}>
+                  Get started free
+                </Link>
               </Button>
             )}
             <Button asChild variant="ghost-line">
@@ -223,9 +229,9 @@ function Hero() {
 // ─── Stats strip ──────────────────────────────────────────────────────────────
 
 const STATS = [
-  { value: "Real-time", label: "Market data" },
-  { value: "Stocks & ETFs", label: "Asset classes" },
-  { value: "Community", label: "Public leaderboard" },
+  { value: "UK and US", label: "Shares, funds and ETFs" },
+  { value: "Pounds", label: "Everything added up in one currency" },
+  { value: "Private", label: "Unless you choose to share" },
 ];
 
 function StatsStrip() {
@@ -239,7 +245,7 @@ function StatsStrip() {
     >
       <div className="mx-auto flex max-w-[1200px] flex-wrap justify-center gap-x-16 gap-y-6 px-6 py-10">
         {STATS.map((s) => (
-          <motion.div key={s.label} variants={FADE_UP}>
+          <motion.div key={s.label} variants={FADE_UP} className="w-full text-center sm:w-auto">
             <p className="num text-2xl font-medium tracking-[-0.02em] text-text-strong">
               {s.value}
             </p>

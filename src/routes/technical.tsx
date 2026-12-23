@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, useRef } from "react";
 import { z } from "zod";
 import { Search } from "lucide-react";
+import { fmtPrice } from "@/lib/format";
 import { AppShell } from "@/components/AppShell";
 import { TechnicalChart } from "@/components/TechnicalChart";
 import { getPortfolio } from "@/fns/holdings";
@@ -163,12 +164,7 @@ function TechnicalPage() {
             <span className="text-sm text-text-muted">{holding.name}</span>
             {holding.lastPrice != null && (
               <span className="num text-xl font-semibold text-text-strong">
-                {holding.currency === "GBP"
-                  ? "£"
-                  : holding.currency === "GBp"
-                    ? ""
-                    : `${holding.currency} `}
-                {holding.lastPrice.toFixed(holding.currency === "GBP" ? 2 : 0)}
+                {fmtPrice(holding.lastPrice, holding.currency)}
               </span>
             )}
             {holding.prevClose != null && holding.lastPrice != null && (

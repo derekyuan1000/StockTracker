@@ -1,4 +1,4 @@
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import {
   BarChart3,
   BookOpen,
@@ -6,6 +6,8 @@ import {
   ChevronRight,
   CandlestickChart,
   Home,
+  Lock,
+  LogIn,
   Menu,
   Moon,
   PieChart,
@@ -19,7 +21,8 @@ import {
 import { motion } from "framer-motion";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "./ui/button";
-import { authClient, useSession } from "@/lib/auth-client";
+import { useLocked, useSignOut } from "@/lib/access";
+import { useSession } from "@/lib/auth-client";
 import { Logo } from "./Logo";
 import { OnboardingTour } from "./OnboardingTour";
 import { SiteFooter } from "./SiteFooter";
@@ -163,13 +166,8 @@ export function ThemeToggle({ onDark }: { onDark: boolean }) {
 
 function UserMenu({ onDark }: { onDark: boolean }) {
   const { data: session } = useSession();
-  const navigate = useNavigate();
+  const handleSignOut = useSignOut();
   const user = session?.user;
-
-  async function handleSignOut() {
-    await authClient.signOut();
-    navigate({ to: "/login" });
-  }
 
   if (!user)
     return (
@@ -241,12 +239,30 @@ function useLocalSettingsInit() {
 
 function SidebarNav({ collapsed }: { collapsed: boolean }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { signedOut, isLocked } = useLocked();
 
   return (
     <nav className="flex flex-col gap-0.5 px-2 py-3">
       {NAV_ITEMS.map((item) => {
         const active =
           pathname === item.to || (item.to !== "/dashboard" && pathname.startsWith(item.to));
+        if (isLocked(item.to))
+          return (
+            <span
+              key={item.to}
+              aria-disabled="true"
+              title={`Sign in to use ${item.label}`}
+              className="flex cursor-not-allowed items-center gap-3 px-2.5 py-2 text-text-muted opacity-50"
+            >
+              <span className="shrink-0">{item.icon}</span>
+              {!collapsed && (
+                <>
+                  <span className="truncate text-[15px]">{item.label}</span>
+                  <Lock className="ml-auto size-3.5 shrink-0" />
+                </>
+              )}
+            </span>
+          );
         return (
           <Link
             key={item.to}
@@ -274,21 +290,41 @@ function SidebarNav({ collapsed }: { collapsed: boolean }) {
           </Link>
         );
       })}
+      {signedOut && !collapsed && (
+        <p className="px-2.5 pt-3 text-sm text-text-muted">
+          <Link
+            to="/login"
+            className="font-semibold text-text-strong underline underline-offset-4 hover:decoration-2"
+          >
+            Sign in
+          </Link>{" "}
+          to use the locked pages.
+        </p>
+      )}
     </nav>
   );
 }
 
+// What a visitor gets at the bottom of a phone screen: only pages that open.
+const BOTTOM_SIGNED_OUT = [
+  { to: "/", label: "Home", icon: <Home className="size-4" /> },
+  { to: "/community", label: "Community", icon: <Users className="size-4" /> },
+  { to: "/login", label: "Sign in", icon: <LogIn className="size-4" /> },
+];
+
 function MobileBottomNav() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [moreOpen, setMoreOpen] = useState(false);
+  const { signedOut } = useLocked();
 
   return (
     <>
       <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-hairline bg-[var(--canvas)] md:hidden">
         <div className="flex h-16 items-stretch">
-          {BOTTOM_PRIMARY.map((item) => {
+          {(signedOut ? BOTTOM_SIGNED_OUT : BOTTOM_PRIMARY).map((item) => {
             const active =
-              pathname === item.to || (item.to !== "/dashboard" && pathname.startsWith(item.to));
+              pathname === item.to ||
+              (item.to !== "/" && item.to !== "/dashboard" && pathname.startsWith(item.to));
             return (
               <Link
                 key={item.to}
@@ -303,8 +339,9 @@ function MobileBottomNav() {
             );
           })}
           <button
+            hidden={signedOut}
             onClick={() => setMoreOpen(true)}
-            className="flex flex-1 flex-col items-center justify-center gap-1 font-mono text-xs text-text-muted hover:text-text-body"
+            className="flex flex-1 [&[hidden]]:hidden flex-col items-center justify-center gap-1 font-mono text-xs text-text-muted hover:text-text-body"
           >
             <Menu className="size-4" />
             <span>More</span>
@@ -402,18 +439,20 @@ export function AppShell({
             <div className="flex items-center gap-2">
               <MarketStatus onDark={onDark} />
               <ThemeToggle onDark={onDark} />
-              <Link
-                to="/settings"
-                aria-label="Settings"
-                data-tour="settings-btn"
-                className={`grid size-8 place-items-center rounded-sm transition-colors ${
-                  onDark
-                    ? "text-white/60 hover:bg-white/10 hover:text-white"
-                    : "text-text-muted hover:bg-[var(--surface-elevated)] hover:text-text-body"
-                }`}
-              >
-                <Settings className="size-4" />
-              </Link>
+              {session?.user && (
+                <Link
+                  to="/settings"
+                  aria-label="Settings"
+                  data-tour="settings-btn"
+                  className={`grid size-8 place-items-center rounded-sm transition-colors ${
+                    onDark
+                      ? "text-white/60 hover:bg-white/10 hover:text-white"
+                      : "text-text-muted hover:bg-[var(--surface-elevated)] hover:text-text-body"
+                  }`}
+                >
+                  <Settings className="size-4" />
+                </Link>
+              )}
               <UserMenu onDark={onDark} />
             </div>
           </div>
@@ -455,9 +494,14 @@ export function AppShell({
         {/* Content */}
         <div className="flex min-w-0 flex-1 flex-col">
           {fullBleed ? (
-            <main className="flex-1 pb-16 md:pb-0">{children}</main>
+            <main tabIndex={-1} className="outline-none flex-1 pb-16 md:pb-0">
+              {children}
+            </main>
           ) : (
-            <main className="flex-1 px-4 py-6 pb-20 md:px-8 md:py-8 md:pb-8 lg:px-12">
+            <main
+              tabIndex={-1}
+              className="outline-none flex-1 px-4 py-6 pb-20 md:px-8 md:py-8 md:pb-8 lg:px-12"
+            >
               {children}
             </main>
           )}

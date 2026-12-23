@@ -1,3 +1,4 @@
+import { getFxRate } from "@/server/market/fx";
 import { createServerFn } from "@tanstack/react-start";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -158,7 +159,7 @@ export const getPublicLeaderboard = createServerFn().handler(
               if (typeof q.lastPrice === "number" && q.lastPrice > 0) lastPrice = q.lastPrice;
             }
 
-            const divisor = h.currency === "GBp" ? 100 : 1;
+            const divisor = 1 / (await getFxRate(h.currency)); // native units per pound
             unrealisedGL += (lastPrice * totalUnits) / divisor - (avgBuyP * totalUnits) / divisor;
             valueNow += (lastPrice * totalUnits) / divisor;
             value1M += ((hist1M[0]?.close ?? lastPrice) * totalUnits) / divisor;

@@ -98,7 +98,11 @@ const TableNumericCell = React.forwardRef<
   HTMLTableCellElement,
   React.TdHTMLAttributes<HTMLTableCellElement>
 >(({ className, ...props }, ref) => (
-  <TableCell ref={ref} className={cn("whitespace-nowrap text-right font-mono tabular-nums", className)} {...props} />
+  <TableCell
+    ref={ref}
+    className={cn("whitespace-nowrap text-right font-mono tabular-nums", className)}
+    {...props}
+  />
 ));
 TableNumericCell.displayName = "TableNumericCell";
 

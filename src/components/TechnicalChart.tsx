@@ -330,8 +330,12 @@ export function TechnicalChart({
   useEffect(() => {
     if (!scrollEl) return;
     const onWheel = (e: WheelEvent) => {
+      // At either end, let the page scroll instead of trapping the wheel.
+      const by = e.deltaY + e.deltaX;
+      const end = scrollEl.scrollWidth - scrollEl.clientWidth;
+      if (by > 0 ? scrollEl.scrollLeft >= end - 1 : scrollEl.scrollLeft <= 0) return;
       e.preventDefault();
-      scrollEl.scrollLeft += e.deltaY + e.deltaX;
+      scrollEl.scrollLeft += by;
     };
     scrollEl.addEventListener("wheel", onWheel, { passive: false });
     return () => scrollEl.removeEventListener("wheel", onWheel);
@@ -370,9 +374,41 @@ export function TechnicalChart({
     };
   }, [scrollEl]);
 
-  const dp = currency === "GBP" ? 2 : 0;
-  const priceMin = rows.length ? Math.min(...rows.map((r) => r.low)) * 0.999 : 0;
-  const priceMax = rows.length ? Math.max(...rows.map((r) => r.high)) * 1.001 : 1;
+  const dp = currency === "GBp" ? 0 : 2;
+  // Fit the price axis to the candles on screen, not the whole history.
+  const [view, setView] = useState<[number, number]>([0, 1]);
+  useEffect(() => {
+    if (!scrollEl) return;
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const { scrollLeft, clientWidth, scrollWidth } = scrollEl;
+      setView([scrollLeft / scrollWidth, (scrollLeft + clientWidth) / scrollWidth]);
+    };
+    const queue = () => {
+      frame ||= requestAnimationFrame(read);
+    };
+    queue();
+    scrollEl.addEventListener("scroll", queue, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      scrollEl.removeEventListener("scroll", queue);
+    };
+  }, [scrollEl, rows, containerWidth]);
+  const [priceMin, priceMax] = useMemo(() => {
+    if (!rows.length) return [0, 1];
+    const first = rows[0].ts;
+    const span = rows[rows.length - 1].ts - first || 1;
+    const seen = rows.filter((r) => {
+      const at = (r.ts - first) / span;
+      return at >= view[0] - 0.01 && at <= view[1] + 0.01;
+    });
+    const use = seen.length ? seen : rows;
+    const low = Math.min(...use.map((r) => r.low));
+    const high = Math.max(...use.map((r) => r.high));
+    const pad = (high - low) * 0.06 || high * 0.001;
+    return [low - pad, high + pad];
+  }, [rows, view]);
 
   function toggleIndicator(key: keyof Indicators) {
     setIndicators((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -535,6 +571,7 @@ export function TechnicalChart({
             <div className="relative" ref={settingsDropdown.ref}>
               <button
                 onClick={() => settingsDropdown.setOpen((o) => !o)}
+                aria-label="Chart settings"
                 title="Chart settings"
                 className="rounded p-1 text-text-muted transition-colors hover:bg-canvas/60 hover:text-text-body"
               >
@@ -618,6 +655,7 @@ export function TechnicalChart({
                       />
                       <YAxis
                         domain={[priceMin, priceMax]}
+                        allowDataOverflow
                         scale={yScale}
                         tick={TICK_STYLE}
                         axisLine={false}

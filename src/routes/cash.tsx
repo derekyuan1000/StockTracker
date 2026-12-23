@@ -172,7 +172,9 @@ function CashPage() {
             )}
             {flows.map((f) => (
               <TableRow key={f.id}>
-                <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">{f.date}</TableCell>
+                <TableCell className="whitespace-nowrap pl-6 text-sm text-text-muted">
+                  {f.date}
+                </TableCell>
                 <TableCell>
                   <TradeChip type={f.type} />
                 </TableCell>

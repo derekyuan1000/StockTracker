@@ -98,6 +98,7 @@ function AnalysisPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
+            aria-label="Compare with an index"
             value={benchmark}
             onChange={(e) => setBenchmark(e.target.value)}
             className="num cursor-pointer rounded-md border border-hairline bg-[var(--surface-elevated)] px-2 py-1 text-xs text-text-muted hover:text-text-body"
@@ -132,12 +133,12 @@ function AnalysisPage() {
           <ChartSkeleton height={280} />
           <ChartSkeleton height={200} />
         </div>
-      ) : !analysis ? (
+      ) : !analysis || !portfolio?.holdings.length ? (
         <div className="mt-16">
           <EmptyState
             icon={<BarChart3 />}
-            title="No analysis data"
-            description="Add holdings and transactions to generate portfolio analytics."
+            title="Nothing to analyse yet"
+            description="Add a holding and this page works out your risk, spread and income."
           />
         </div>
       ) : (
@@ -148,7 +149,7 @@ function AnalysisPage() {
           <Section title="Risk" subtitle="Volatility, Sharpe ratio and drawdown">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <KpiCard
-                label="Annualised Vol"
+                label="Yearly swings"
                 value={`${analysis.risk.annualizedVolPct.toFixed(1)}%`}
               />
               <KpiCard label="Sharpe Ratio" value={analysis.risk.sharpePct.toFixed(2)} />
@@ -164,7 +165,7 @@ function AnalysisPage() {
                     ? analysis.risk.betaVsBenchmark.toFixed(2)
                     : "—"
                 }
-                sub={!benchmark ? "Select a benchmark" : undefined}
+                sub={!benchmark ? "Pick an index above to compare" : undefined}
               />
             </div>
           </Section>
@@ -293,7 +294,7 @@ function AnalysisPage() {
                 value={fmtGBP(analysis.income.projectedAnnualGBP)}
               />
               <KpiCard
-                label="Portfolio Yield"
+                label="Portfolio yield"
                 value={`${analysis.income.portfolioYieldPct.toFixed(2)}%`}
               />
               <KpiCard label="Paying holdings" value={`${analysis.income.byHolding.length}`} />
@@ -328,7 +329,7 @@ function AnalysisPage() {
                       itemStyle={CHART_TOOLTIP_ITEM}
                       formatter={(v: number, _n, item) => [
                         fmtGBP(v),
-                        `${item?.payload?.name ?? ""} (YOC: ${item?.payload?.yieldOnCostPct?.toFixed(2) ?? "—"}%)`,
+                        `${item?.payload?.name ?? ""} (yield on cost ${item?.payload?.yieldOnCostPct?.toFixed(2) ?? "—"}%)`,
                       ]}
                       cursor={{ fill: "rgba(0,0,0,0.04)" }}
                     />
@@ -341,7 +342,7 @@ function AnalysisPage() {
 
           {/* Rebalancing */}
           <Section title="Rebalancing" subtitle="Suggested trades to reach target allocation">
-            <RebalancePanel rows={computed.rows} totalValue={computed.totalValue} />
+            <RebalancePanel rows={computed.rows} />
           </Section>
         </div>
       )}

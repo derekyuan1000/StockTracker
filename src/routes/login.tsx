@@ -1,4 +1,5 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import { authClient, useSession } from "@/lib/auth-client";
 import { LoadingScreen } from "@/components/LoadingScreen";
@@ -6,6 +7,10 @@ import { AppShell } from "@/components/AppShell";
 import { useTheme } from "@/components/ThemeProvider";
 
 export const Route = createFileRoute("/login")({
+  validateSearch: (s: Record<string, unknown>): { next?: string; mode?: "signup" } => ({
+    ...(typeof s.next === "string" && /^\/[a-z]/.test(s.next) ? { next: s.next } : {}),
+    ...(s.mode === "signup" ? { mode: "signup" as const } : {}),
+  }),
   component: LoginPage,
 });
 
@@ -59,11 +64,14 @@ function MailIcon() {
 
 function LoginPage() {
   const { data: session } = useSession();
+  const { next, mode: startMode } = Route.useSearch();
+  const after = next ?? "/dashboard";
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { resolvedTheme } = useTheme();
   const onDark = resolvedTheme === "dark";
 
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup">(startMode ?? "signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -77,8 +85,11 @@ function LoginPage() {
   const [forgotSent, setForgotSent] = useState<string | null>(null);
 
   useEffect(() => {
-    if (session) void navigate({ to: "/dashboard" });
-  }, [session, navigate]);
+    if (!session) return;
+    // The route guard may still have "signed out" cached from before.
+    queryClient.removeQueries({ queryKey: ["session"] });
+    void navigate({ href: after });
+  }, [session, navigate, queryClient, after]);
 
   function switchMode(next: "signin" | "signup") {
     setMode(next);
@@ -98,7 +109,7 @@ function LoginPage() {
         const { error: err } = await authClient.signIn.email({
           email,
           password,
-          callbackURL: "/dashboard",
+          callbackURL: after,
         });
         if (err) {
           if (err.code === "EMAIL_NOT_VERIFIED") {
@@ -114,7 +125,7 @@ function LoginPage() {
           email,
           password,
           name: name.trim() || email.split("@")[0],
-          callbackURL: "/dashboard",
+          callbackURL: after,
         });
         if (err) {
           setError(err.message ?? "Sign up failed.");
@@ -130,7 +141,7 @@ function LoginPage() {
   async function resendVerification() {
     setResendLoading(true);
     try {
-      await authClient.sendVerificationEmail({ email, callbackURL: "/dashboard" });
+      await authClient.sendVerificationEmail({ email, callbackURL: after });
       setVerifyEmail(email);
       setUnverified(false);
       setError(null);
@@ -161,7 +172,7 @@ function LoginPage() {
   async function signInWithSocial(provider: "google" | "github") {
     setSocialLoading(provider);
     try {
-      await authClient.signIn.social({ provider, callbackURL: "/dashboard" });
+      await authClient.signIn.social({ provider, callbackURL: after });
     } catch {
       setSocialLoading(null);
     }
@@ -274,7 +285,11 @@ function LoginPage() {
               <p className="mt-1.5 text-sm text-text-muted">
                 {forgotMode
                   ? "Enter your email and we'll send you a reset link."
-                  : "Track your portfolio. Share your edge."}
+                  : next
+                    ? `Sign in to see ${next.slice(1).split(/[/?]/)[0]}.`
+                    : mode === "signin"
+                      ? "Welcome back."
+                      : "Free. Your portfolio stays private unless you share it."}
               </p>
             </div>
 
@@ -284,6 +299,8 @@ function LoginPage() {
                 {(["signin", "signup"] as const).map((m) => (
                   <button
                     key={m}
+                    type="button"
+                    aria-pressed={mode === m}
                     onClick={() => switchMode(m)}
                     className={`flex-1 rounded-[3px] py-1.5 text-xs font-medium transition-colors ${
                       mode === m
@@ -302,6 +319,7 @@ function LoginPage() {
               <form onSubmit={sendPasswordReset} className="space-y-3">
                 <input
                   type="email"
+                  aria-label="Email"
                   placeholder="Email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -310,7 +328,11 @@ function LoginPage() {
                   autoComplete="email"
                   autoFocus
                 />
-                {error && <p className="text-xs text-[var(--down)]">{error}</p>}
+                {error && (
+                  <p role="alert" className="text-[13px] text-[var(--down)]">
+                    {error}
+                  </p>
+                )}
                 <button
                   type="submit"
                   disabled={loading}
@@ -336,6 +358,7 @@ function LoginPage() {
                   {mode === "signup" && (
                     <input
                       type="text"
+                      aria-label="Name"
                       placeholder="Name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
@@ -345,6 +368,7 @@ function LoginPage() {
                   )}
                   <input
                     type="email"
+                    aria-label="Email"
                     placeholder="Email"
                     value={email}
                     onChange={(e) => {
@@ -358,7 +382,10 @@ function LoginPage() {
                   <div className="space-y-1">
                     <input
                       type="password"
-                      placeholder="Password"
+                      aria-label="Password"
+                      placeholder={
+                        mode === "signup" ? "Password, 8 characters or more" : "Password"
+                      }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       required
@@ -399,7 +426,9 @@ function LoginPage() {
                       </button>
                     </div>
                   ) : error ? (
-                    <p className="text-xs text-[var(--down)]">{error}</p>
+                    <p role="alert" className="text-[13px] text-[var(--down)]">
+                      {error}
+                    </p>
                   ) : null}
 
                   <button
@@ -410,6 +439,20 @@ function LoginPage() {
                     {loading ? "…" : mode === "signin" ? "Sign in" : "Create account"}
                   </button>
                 </form>
+
+                {mode === "signup" && (
+                  <p className="mt-3 text-center text-[13px] text-text-muted">
+                    By creating an account you agree to the{" "}
+                    <Link to="/terms" className="text-text-body underline underline-offset-2">
+                      terms
+                    </Link>{" "}
+                    and{" "}
+                    <Link to="/privacy" className="text-text-body underline underline-offset-2">
+                      privacy policy
+                    </Link>
+                    .
+                  </p>
+                )}
 
                 {/* Divider */}
                 <div className="my-5 flex items-center gap-3">
